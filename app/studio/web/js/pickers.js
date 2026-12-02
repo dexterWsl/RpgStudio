@@ -245,8 +245,36 @@ async function choiceBuilder() {
 
 // 条件分支：写条件 → 「#如果 条件」「#否则」「#结束」（中间写成立 / 不成立时的内容）
 async function ifBuilder(cur = '') {
-  const v = await promptDialog('插入条件分支（如果…）', '条件：变量 DayCount >= 3 ／ 开关 自由时间 开 ／ 两个条件用「并且」「或者」连', cur);
-  return v && v.trim() ? v.trim() : null;
+  return openDialog(`<header><h3>如果</h3></header><div class="dbody">
+    <label for="ifExpression">条件</label><textarea id="ifExpression" rows="3" placeholder="变量 好感度 >= 3 并且 开关 已见面 开">${esc(cur)}</textarea>
+    <div><button type="button" data-cell>地图格子…</button> <button type="button" data-region>地图区域…</button>
+    <select aria-label="追加条件的关系" data-join><option>并且</option><option>或者</option></select></div><p role="alert" data-error></p></div>
+    <footer><span class="sp"></span><button data-x>取消</button><button data-ok class="primary">确定</button></footer>`,(d,done)=>{
+    const expression=$('#ifExpression',d);
+    expression.focus(); expression.select();
+    async function pick(region) {
+      const r=route(), mapId=['event','map'].includes(r.name)?Number(r.a):0;
+      const point=await transferDialog(mapId,{coordinateOnly:true,title:region?'选取区域中的一个格子':'选取目标格子'});
+      if (!point) return;
+      const map=await api('map?id='+point.id);
+      const targets=['主角','本事件',...map.events.map(e=>'事件'+e.id+' · '+e.name)];
+      const person=await chooseDialog('判断谁的位置',targets);
+      if (!person) return;
+      let location='在格 '+point.x+' '+point.y;
+      if (region) {
+        const tiles=await api('maptiles?id='+point.id);
+        const regionId=tiles.data[5*map.width*map.height+point.y*map.width+point.x]||0;
+        location='在区域 '+regionId;
+      }
+      const clause='地图'+point.id+' '+person.split(' · ')[0]+' '+location;
+      expression.value=expression.value.trim() ? expression.value.trim()+' '+$('[data-join]',d).value+' '+clause : clause;
+    }
+    for(const [key,region] of [['cell',false],['region',true]]) {
+      $('[data-'+key+']',d).onclick=()=>pick(region).catch(e=>{ $('[data-error]',d).textContent=e.message; });
+    }
+    $('[data-x]',d).onclick=()=>done(null);
+    $('[data-ok]',d).onclick=()=>done(expression.value.trim()||null);
+  });
 }
 
 const transferLine = t => '#传送 ' + (t.who ? t.who + ' ' : '') + t.name + ' ' + t.x + ' ' + t.y + (t.dir ? ' 朝' + t.dir : '') + (t.steps ? ' ' + t.steps.replace(/\s+/g, ' ') : '');

@@ -20,7 +20,7 @@ const { MARK } = require('./scenes.js');
 const marks = require('./marks.js');
 
 const PLUGIN = 'RpgStudio_Stage';
-const VERSION = 16;
+const VERSION = 20;
 const DESCRIPTION = 'rpgStudio 演出：飘字、按名字动、场景里换人演、选项条件';
 const ENTRY = { name: PLUGIN, status: true, description: DESCRIPTION, parameters: {} };
 const PLUGIN_FILE = `js/plugins/${PLUGIN}.js`;
@@ -342,8 +342,25 @@ const pluginSource = () => `//==================================================
   FloatLayer.prototype.update = function() {
     const list = floats();
     const live = new Set(list.map(f => f.id));
-    for (const [id, sp] of this._map) if (!live.has(id)) { this.removeChild(sp); if (sp.bitmap && sp.bitmap.destroy) sp.bitmap.destroy(); this._map.delete(id); }
-    for (const f of list) if (!this._map.has(f.id)) { const sp = f.balloon ? new Sprite_RsMark(f) : new Sprite_RsFloat(f); this._map.set(f.id, sp); this.addChild(sp); }
+    const drop = sp => {
+      this.removeChild(sp);
+      // 问号用的是系统 Balloon.png，不能销毁，不然这一张图废了，要切地图才重新载入
+      if (sp._kind !== "b" && sp.bitmap && sp.bitmap.destroy) sp.bitmap.destroy();
+    };
+    for (const [id, sp] of this._map) if (!live.has(id)) { drop(sp); this._map.delete(id); }
+    for (const f of list) {
+      const kind = f.balloon ? "b" : "t";
+      const prev = this._map.get(f.id);
+      // 换页时换了新的记录，旧精灵还指着旧记录，气泡就冻住了
+      if (prev && (prev._f !== f || prev._kind !== kind || prev._sig !== f.sig)) { drop(prev); this._map.delete(f.id); }
+      if (!this._map.has(f.id)) {
+        const sp = f.balloon ? new Sprite_RsMark(f) : new Sprite_RsFloat(f);
+        sp._kind = kind;
+        sp._sig = f.sig;
+        this._map.set(f.id, sp);
+        this.addChild(sp);
+      }
+    }
     Sprite.prototype.update.call(this);
   };
 
@@ -363,11 +380,9 @@ const pluginSource = () => `//==================================================
     return "";
   };
   const markOfEvent = ev => {
-    const pi = ev._pageIndex;
-    if (ev._rsMarkPi !== pi) { ev._rsMarkPi = pi; ev._rsMark = markOf(ev.page() && ev.page().list); }
-    return ev._rsMark || "";
+    const page = ev.page && ev.page();
+    return markOf(page && page.list);
   };
-  let markFrame = 0;
   let markLogged = "";
   const RS_DEBUG = typeof location !== "undefined" && /[?&]rsdebug=1/.test(location.search);
   const debugText = text => {
@@ -395,15 +410,26 @@ const pluginSource = () => `//==================================================
       let f = null;
       for (const x of list) if (x.id === -key) { f = x; break; }
       const sig = bid ? "balloon" + bid : "text" + m;
-      if (f && f.sig !== sig) { list.splice(list.indexOf(f), 1); f = null; }
+      const pi = ev._pageIndex;
       if (!f) {
-        f = { id: -key, sig, t: 0, life: Infinity, dx: 0, screen: false, ref: { e: key }, lift: 0, shown: 0 };
+        f = { id: -key, sig, page: pi, t: 0, life: Infinity, dx: 0, screen: false, ref: { e: key }, lift: 0, shown: 0 };
         if (bid) f.balloon = bid; else { f.text = m; f.still = true; f.big = true; }
         list.push(f);
+      } else if (f.sig !== sig || f.page !== pi) {
+        // 就地改，不换对象。画面上的气泡拿着这个对象，换掉就还指着旧的，问号不再冒
+        f.sig = sig;
+        f.page = pi;
+        f.t = 0;
+        if (bid) { f.balloon = bid; delete f.text; delete f.still; delete f.big; }
+        else { delete f.balloon; f.text = m; f.still = true; f.big = true; }
       }
     }
     const list = floats();
-    for (let i = list.length - 1; i >= 0; i--) if (list[i].still && !alive.has(-list[i].id)) list.splice(i, 1);
+    for (let i = list.length - 1; i >= 0; i--) {
+      const f = list[i];
+      if (f.id >= 0 || !(f.still || f.balloon)) continue;
+      if (!alive.has(-f.id)) list.splice(i, 1);
+    }
 
 
     if (RS_DEBUG) {
@@ -422,7 +448,7 @@ const pluginSource = () => `//==================================================
   const _mapUpdate = Scene_Map.prototype.update;
   Scene_Map.prototype.update = function() {
     _mapUpdate.call(this);
-    if (++markFrame % 10 === 0) { try { tickMarks(); } catch (e) { console.error(NAME + "：事件标识出错", e); } }
+    try { tickMarks(); } catch (e) { console.error(NAME + "：事件标识出错", e); }
     const list = floats();
     if (!list.length) return;
     for (const f of list) if (f.life !== Infinity || f.balloon) f.t++;
@@ -577,12 +603,31 @@ const pluginSource = () => `//==================================================
     if (!$gameParty.inBattle()) touch(this);
     return _command201.apply(this, arguments);
   };
+  let _rsRefreshing = 0;
+  const _mapRefresh = Game_Map.prototype.refresh;
+  Game_Map.prototype.refresh = function() {
+    _rsRefreshing++;
+    try { _mapRefresh.call(this); }
+    finally { _rsRefreshing--; }
+  };
+  function applyNewEvents() {
+    // 刷新过程里，条件插件会把一段公共事件跑完。那段结束时再刷新，会从这里再进一次刷新，堆栈就爆了
+    if (_rsRefreshing || !$gameMap || ($gameParty && $gameParty.inBattle())) return;
+    // 这一页播完：立刻按新的开关变量重算每一页，不等下一次进地图
+    $gameMap.requestRefresh();
+    if ($gameMap.refreshIfNeeded) $gameMap.refreshIfNeeded();
+    try { tickMarks(); } catch (e) { console.error(NAME + "：刷新事件标识出错", e); }
+  }
   const _terminate = Game_Interpreter.prototype.terminate;
   Game_Interpreter.prototype.terminate = function() {
     const s = this._rsDirty && this._rsSnap;
+    const eventId = this._eventId;
+    const depth = this._depth || 0;
     this._rsDirty = false;
     _terminate.call(this);
     if (s) restore(s);
+    // 只在玩家刚看完的那段结束时刷新。并行事件每帧都会结束，跟着刷会把条件判断再跑一遍
+    if (depth === 0 && eventId > 0 && $gameMap && this === $gameMap._interpreter) applyNewEvents();
   };
   // 场景播完要传送回去：调用它的那一层等传送完再往下走
   const _updateChild = Game_Interpreter.prototype.updateChild;

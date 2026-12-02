@@ -62,6 +62,8 @@ async function placeMapTemplate(map, point) {
       }
       if (kind.value === 'inn') fields.innerHTML = '<label for="templatePrice">房费（金币）</label><input type="number" id="templatePrice" min="0" value="10">';
       if (kind.value === 'shop') fields.innerHTML = '<label for="templateGoods">商品清单</label><textarea id="templateGoods" rows="6" placeholder="#商店&#10;#物品 回复药&#10;#金币 100G&#10;#商店结束"></textarea>';
+      if (kind.value === 'passage') fields.innerHTML = `<label for="templateGate">开启通道的开关</label><select id="templateGate">${valueOptions(r.switches,0,'选择开关')}</select><p class="dim">放在可通行的地板上，图像可选书柜或暗门。开关关闭时阻挡，打开后让路。</p>`;
+      mode.disabled = kind.value === 'passage' || !r.defaultModes;
       updateMode();
     };
     const chooseTemplate = () => {
@@ -79,6 +81,7 @@ async function placeMapTemplate(map, point) {
         const body = { kind: kind.value, mode: mode.value, map, ...point, name: get('templateName'), image, openImage };
         if (get('templateItem') != null) body.item = Number(get('templateItem'));
         if (get('templateCount') != null) body.count = Number(get('templateCount'));
+        if (kind.value === 'passage') body.gate = Number(get('templateGate'));
         if (kind.value === 'door') body.to = { map: Number(get('templateMap')), x: Number(get('templateX')), y: Number(get('templateY')) };
         if (kind.value === 'inn') body.price = Number(get('templatePrice'));
         if (kind.value === 'shop') body.goods = get('templateGoods');

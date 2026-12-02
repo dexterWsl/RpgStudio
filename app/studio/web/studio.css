@@ -36,8 +36,11 @@ a{color:var(--acc);text-decoration:none}
 body>header{flex:none;display:flex;align-items:center;gap:12px;padding:8px 14px;background:var(--panel);border-bottom:1px solid var(--line);min-height:52px}
 .brand{display:flex;align-items:baseline;gap:7px;font-weight:650;font-size:15px;letter-spacing:.2px;color:var(--ink);white-space:nowrap}
 .brand b{font-weight:650;color:var(--acc)}
-.proj{display:flex;align-items:center;gap:8px;min-width:0;color:var(--ink2);font-size:12.5px}
-.proj strong{color:var(--ink);font-weight:600;font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:220px}
+.proj,.gamepick{display:flex;align-items:center;gap:8px;min-width:0;color:var(--ink2);font-size:12.5px}
+.gamepick{flex:0 1 360px}
+.gamepick-k{flex:none;color:var(--ink3);font-size:13px}
+.gamepick select{min-width:200px;max-width:300px;width:100%;height:36px;padding:0 12px;font-size:14.5px;border-radius:10px;background:var(--field)}
+.proj strong,.gamepick-name{color:var(--ink);font-weight:600;font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:220px}
 .tag{display:inline-flex;align-items:center;gap:4px;border:1px solid var(--line);border-radius:999px;padding:1px 8px;font-size:11.5px;color:var(--ink2);white-space:nowrap}
 .tag.acc{border-color:#2f4c68;color:#9ccbf0}
 .search{position:relative;flex:0 1 320px;min-width:120px}
@@ -62,19 +65,27 @@ body>header{flex:none;display:flex;align-items:center;gap:12px;padding:8px 14px;
 .nogame .shell,.nogame .shell.noside{grid-template-columns:minmax(0,1fr)}
 
 /* ---------- 三栏 ---------- */
-.shell{flex:1;min-height:0;display:grid;grid-template-columns:268px minmax(0,1fr) 320px}
-.shell.noside{grid-template-columns:268px minmax(0,1fr)}
+.shell{flex:1;min-height:0;display:grid;grid-template-columns:304px minmax(0,1fr) 320px}
+.shell.noside{grid-template-columns:304px minmax(0,1fr)}
 .shell.noside #side{display:none}
 #nav{border-right:1px solid var(--line);background:var(--panel);display:flex;flex-direction:column;min-height:0}
 #main{min-width:0;min-height:0;overflow:auto;position:relative}
 #side{border-left:1px solid var(--line);background:var(--panel);min-height:0;overflow:auto}
 
-/* 左栏 */
-.navlinks{padding:10px 10px 6px;display:grid;grid-template-columns:1fr 1fr;gap:4px}
-.navlinks a{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:7px 10px;border-radius:8px;color:var(--ink2);font-size:13px}
-.navlinks a:hover{background:var(--raise);color:var(--ink)}
-.navlinks a.on{background:#1c2633;color:#fff;box-shadow:inset 2px 0 0 var(--acc)}
-.navlinks a em{font-style:normal;font-size:11px;color:var(--ink3)}
+/* 左栏：基础 / 扩展切换，下面是这一组的页面 */
+.navlinks{padding:12px 12px 8px;display:flex;flex-direction:column;gap:8px;flex:none}
+.navswitch{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;background:var(--field);border:1px solid var(--line);border-radius:12px}
+.navswitch .navgroup-h{width:100%;background:transparent;border:0;border-radius:9px;color:var(--ink2);font-size:15px;font-weight:650;padding:8px 0;text-align:center}
+.navswitch .navgroup-h:hover{color:var(--ink);background:transparent;border-color:transparent}
+.navswitch .navgroup-h.on{background:var(--raise);color:var(--ink);box-shadow:inset 0 0 0 1px #3a4658}
+.navgroup{display:none}
+.navgroup.open{display:block}
+.navsub{display:flex;flex-direction:column;gap:2px}
+.navlinks a,.navlinks button.navitem{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;min-height:40px;padding:8px 12px;border:0;border-radius:10px;background:transparent;color:var(--ink2);font-size:15px;font-weight:inherit;text-align:left}
+.navlinks a:hover,.navlinks button.navitem:hover{background:var(--raise);color:var(--ink);border-color:transparent}
+.navlinks a.on,.navlinks button.navitem.on{background:#1c2633;color:#fff;box-shadow:inset 3px 0 0 var(--acc)}
+.navlinks a em{font-style:normal;font-size:12px;line-height:20px;color:var(--ink3);background:var(--field);border-radius:999px;padding:0 7px}
+.navlinks a.on em{color:#d5e4f2;background:#243140}
 .tabs{display:flex;gap:2px;padding:4px 10px 0;border-bottom:1px solid var(--line2)}
 .tabs button{flex:1;background:transparent;border:0;border-bottom:2px solid transparent;border-radius:0;color:var(--ink2);padding:8px 4px}
 .tabs button.on{color:var(--ink);border-bottom-color:var(--acc)}
@@ -460,7 +471,7 @@ dialog.dlg-map-resize{width:min(760px,calc(100vw - 24px))}
 .folder-row{display:flex;justify-content:space-between;gap:12px;text-align:left;padding:10px 12px}
 .folder-row span:first-child{overflow-wrap:anywhere}
 body.project-picker .shell{grid-template-columns:minmax(0,1fr)}
-body.project-picker #newSceneBtn,body.project-picker #playMenu,body.project-picker #nav,body.project-picker #side,body.project-picker #proj,body.project-picker #stagePick,body.project-picker .search,body.project-picker #setBtn,body.project-picker #hostLinks,body.project-picker #navToggle{display:none}
+body.project-picker #newSceneBtn,body.project-picker #playMenu,body.project-picker #nav,body.project-picker #side,body.project-picker #stagePick,body.project-picker .search,body.project-picker #setBtn,body.project-picker #hostLinks,body.project-picker #navToggle{display:none}
 body.project-picker .cwBar [data-act="upload"],body.project-picker .cwBar [data-act="export"]{display:none}
 body.project-picker #main>.page{max-width:1000px;margin:0 auto;padding-top:30px}
 .imodes{display:flex;flex-direction:column;gap:6px}
@@ -621,6 +632,9 @@ dialog footer{display:flex;align-items:center;gap:8px;padding:12px 18px;border-t
 .frow .ins input.n{flex:0 0 90px}
 .page-extra-conditions{display:contents}
 .fgrid{display:grid;grid-template-columns:92px minmax(0,1fr);gap:8px 12px;align-items:center}
+.gm-rules{margin:10px 0 4px}
+.gm-rules .choices{display:flex;gap:14px;flex-wrap:wrap}
+.gm-script{width:100%;min-height:220px;margin-top:8px;resize:vertical}
 .settlement-list{display:grid;gap:12px;margin-top:14px}
 .settlement-card{padding:14px 16px;display:grid;gap:8px}
 .settlement-card.settlement-selected{border-color:var(--acc)}
@@ -813,8 +827,6 @@ dialog.dlg-impact{width:min(720px,calc(100vw - 24px))}
 .pw-when{display:grid;grid-template-columns:3em minmax(0,1fr);gap:3px 8px;font-size:12.5px}
 .pw-when .wk{color:var(--ink3)}
 .pw-side .modebar{flex-wrap:wrap}
-.pw-scene{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px;padding:8px 10px;border:1px solid #2f4c68;border-radius:10px;background:#132030;font-size:12.5px}
-.pw-scene b{font-size:13.5px}
 /* 选项旁边的「关联场景」 */
 .sclink{margin-left:10px;background:transparent;border:1px dashed #3a4558;border-radius:999px;padding:0 9px;font-size:11.5px;line-height:1.7;color:var(--ink2);vertical-align:middle}
 .sclink:hover{color:#bfe0fb;border-color:var(--acc);background:transparent}
@@ -946,7 +958,7 @@ dialog.playerdlg::backdrop{background:rgba(0,0,0,.82)}
 
 /* ---------- 窄屏 ---------- */
 @media (max-width:1180px){
-  .shell{grid-template-columns:240px minmax(0,1fr)}
+  .shell{grid-template-columns:272px minmax(0,1fr)}
   .mapedit.withpal{grid-template-columns:minmax(0,1fr)}
   .palette{position:static;height:46vh}
   .board{height:60vh}
@@ -960,7 +972,7 @@ dialog.playerdlg::backdrop{background:rgba(0,0,0,.82)}
   #setBtn{display:none}
   .search{order:5;flex:1 1 100%}
   .shell,.shell.noside{grid-template-columns:minmax(0,1fr)}
-  #nav{position:fixed;left:0;top:0;bottom:0;width:min(300px,86vw);z-index:50;transform:translateX(-102%);transition:transform .18s ease;box-shadow:20px 0 40px rgba(0,0,0,.5)}
+  #nav{position:fixed;left:0;top:0;bottom:0;width:min(320px,88vw);z-index:50;transform:translateX(-102%);transition:transform .18s ease;box-shadow:20px 0 40px rgba(0,0,0,.5)}
   body.navopen #nav{transform:none}
   #side{top:0}
   .page{padding:14px 16px 60px}

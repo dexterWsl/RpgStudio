@@ -6,7 +6,8 @@ const { readShop, formatShop } = require('./shop.js');
 
 const catalogKinds = { 物品: 'item', 武器: 'weapon', 防具: 'armor' };
 const shopKinds = Object.keys(catalogKinds);
-const basicCodes = [103, 125, 127, 128, 129, 136, 302, 314, 315, 318];
+const mapCommands = require('./map-commands');
+const basicCodes = [124, 203, 285, 353, 103, 125, 127, 128, 129, 136, 302, 314, 315, 318];
 const isQuestCommand = c => !!readQuestInstruction(c);
 const signed = (operation, n) => (operation === 0 ? '+' : '-') + n;
 const cmd = (code, ...parameters) => ({ code, indent: 0, parameters });
@@ -28,6 +29,8 @@ function createGameplayCommands(project, resolve, refText, mz) {
   };
 
   function parse(line, { allowMissingTargets } = {}) {
+    const mapAction = mapCommands.parse(line, project, value => ref(value, 'var', allowMissingTargets));
+    if (mapAction) return mapAction;
     const head = /^[#＃]\s*(金币|金钱|武器|防具|队伍|恢复|经验|技能|输入数字|商店|任务|遇敌|免遇敌)(?=\s|[:：]|$)[\s:：]*(.*)$/.exec(line);
     if (!head) return null;
     const [, verb, rest] = head;
@@ -105,6 +108,8 @@ function createGameplayCommands(project, resolve, refText, mz) {
   }
 
   function lineOf(c, raw = [c]) {
+    const mapLine = mapCommands.lineOf(c, project, id => name('var', id));
+    if (mapLine) return mapLine;
     const p = c.parameters || [];
     const who = (mode, id) => mode === 0 ? (id === 0 ? '全队' : name('actor', id)) : '';
     switch (c.code) {

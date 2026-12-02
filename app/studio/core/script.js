@@ -203,6 +203,8 @@ function createScript(project, opts = {}) {
   }
   // 一个条件 → 111 的参数（开关：[0,id,0|1]，变量：[1,id,0,值,比较]）
   function condOne(t, { strict, allowMissingTargets }) {
+    const mapCondition = require('./map-commands').condition(t, P);
+    if (mapCondition) return mapCondition;
     const questCondition = gameplay.condition(t);
     if (questCondition) return questCondition;
     for (const [word, sym] of COND_WORDS) {
@@ -236,7 +238,7 @@ function createScript(project, opts = {}) {
     throw new Error('条件看不懂：' + t + '（能写「变量 DayCount >= 3」「开关 自由时间 开」）');
   }
   // 条件 → 脚本（多个条件用 并且 / 或者 连起来时，存成一条「脚本」条件）
-  const condJS = p => p[0] === 0
+  const condJS = p => p[0] === 12 ? '(' + p[1] + ')' : p[0] === 3 ? '($gameTimer.isWorking() && $gameTimer.seconds() ' + (p[2] ? '<=' : '>=') + ' ' + p[1] + ')' : p[0] === 0
     ? (p[2] ? `$gameSwitches.value(${p[1]}) === false` : `$gameSwitches.value(${p[1]})`)
     : `$gameVariables.value(${p[1]}) ${['==', '>=', '<=', '>', '<', '!='][p[4]] || '=='} ${p[3]}`;
   // #如果 / #条件 后面那段：先拆 并且 / 或者，再一个个认
@@ -282,6 +284,14 @@ function createScript(project, opts = {}) {
     const stack = [];                                   // 还没收尾的 #如果
     const target = () => (stack.length ? stack[stack.length - 1].branch : items);
     const parseOne = line => {
+      const outcome = !settlement && /^#游戏\s+(.+?)\s+(通关|不通关)\s+(#.+)$/.exec(line);
+      if (outcome) {
+        const [, game, result, action] = outcome;
+        const branch = { type: 'if', cond: '游戏 ' + game + ' ' + result, then: [parseOne(action)] };
+        const legacy=!require('./games').gameOf(P.sys(),game).mapId;
+        const start = legacy && result === '通关' ? [gameplay.parse('#游戏 ' + game + ' 通关')] : [];
+        return { type: 'gameplay', commands: scriptCommands([...start, branch]) };
+      }
       const basic = gameplay.parse(line, { allowMissingTargets });
       if (basic) return basic;
       const pic = /^[#＃]\s*(?:图|CG|cg|显示图片)[\s:：]+(.+)$/.exec(line);
@@ -406,7 +416,11 @@ function createScript(project, opts = {}) {
             if (!exists(kind, id)) throw new Error('商店中找不到' + P.label(kind, 0).split(' ')[0] + '「' + value + '」');
             return id;
           },
-          conditions: text => condGroups(text, { strict: true }),
+          conditions: text => {
+            const groups = condGroups(text, { strict: true });
+            if (groups.flat().some(p => ![0, 1].includes(p[0]))) throw Error('商品条件支持开关、变量、任务或游戏结果');
+            return groups;
+          },
         });
         target().push({ type: 'gameplay', commands });
         shop = null;
@@ -415,6 +429,12 @@ function createScript(project, opts = {}) {
       const shopHead = !settlement && shopStart.exec(line);
       if (shopHead) { shop = { buyOnly: !!shopHead[1], lines: [] }; continue; }
       // #如果 条件 … #否则 … #结束
+      const gameHead = !settlement && /^#游戏\s+(.+?)\s+通关$/.exec(line);
+      const definition = gameHead && require('./games').gameOf(P.sys(),gameHead[1]);
+      if (definition?.mapId) {
+        const node = {type:'if', cond:'变量 '+definition.clearVariable+' = 1', params:[1,definition.clearVariable,0,1,0],then:[],else:null};
+        node.branch=node.then; stack.push(node); continue;
+      }
       const iff = /^[#＃]\s*(?:如果|条件)[\s:：]*(.+)$/.exec(line);
       if (iff && !/^[#＃]\s*(?:结束|条件结束|结束条件|endif)\s*$/i.test(line)) {
         const node = { type: 'if', cond: iff[1].trim(), then: [], else: null, branch: null };

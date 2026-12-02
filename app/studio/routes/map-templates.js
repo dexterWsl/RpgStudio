@@ -7,7 +7,7 @@ module.exports = function ({ project, views, opts }) {
   return {
     get: {
       'map/templates'() {
-        return { templates, defaultModes, canWrite: !opts.readOnly, items: project.rows('item').filter(row => row.name), maps: project.mapList().filter(map => map.hasFile) };
+        return { templates, defaultModes, switches: project.rows('switch').filter(row => row.name), canWrite: !opts.readOnly, items: project.rows('item').filter(row => row.name), maps: project.mapList().filter(map => map.hasFile) };
       },
     },
     post: {

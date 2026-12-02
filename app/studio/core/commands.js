@@ -47,6 +47,11 @@ function createDescriber(project, opts = {}) {
   const P = project;
   const quests = questsOf(P.read('System.json'));
   const questByVariable = new Map(quests.map(q => [q.variable, q]));
+  const gameByClearVariable=new Map((P.read('System.json')?.rpgStudioGames||[]).filter(g=>g.clearVariable).map(g=>[g.clearVariable,g]));
+  function gameCondition(p) {
+    const g=gameByClearVariable.get(p[1]);
+    return g && p[0]===1 && p[2]===0 && p[3]===1 && p[4]===0 ? '游戏 '+g.name+' 通关' : '';
+  }
   const isClearAll = opts.isClearAll || (() => false);
   const short = (s, n = 60) => { s = String(s == null ? '' : s).replace(/\s+/g, ' '); return s.length > n ? s.slice(0, n) + '…' : s; };
   const L = (kind, id) => P.label(kind, id);
@@ -82,7 +87,7 @@ function createDescriber(project, opts = {}) {
     p = p || [];
     switch (p[0]) {
       case 0: return `${L('switch', p[1])} 为${p[2] === 0 ? '开' : '关'}`;
-      case 1: return questCondition(p, true) || `${L('var', p[1])} ${CMP[p[4]] || '?'} ${p[2] === 0 ? p[3] : L('var', p[3])}`;
+      case 1: return gameCondition(p) || questCondition(p, true) || `${L('var', p[1])} ${CMP[p[4]] || '?'} ${p[2] === 0 ? p[3] : L('var', p[3])}`;
       case 2: return `独立开关 ${p[1]} 为${p[2] === 0 ? '开' : '关'}`;
       case 3: return `计时器 ${p[1] === 0 ? '≥' : '≤'} ${Math.floor(p[2] / 60)}分${p[2] % 60}秒`;
       case 4: {
@@ -150,7 +155,7 @@ function createDescriber(project, opts = {}) {
   function condSrc(p) {
     p = p || [];
     if (p[0] === 0) return `开关 ${p[1]} ${p[2] === 0 ? '开' : '关'}`;
-    if (p[0] === 1 && p[2] === 0) return questCondition(p, false) || `变量 ${p[1]} ${CMP_SRC[p[4]] || '='} ${p[3]}`;
+    if (p[0] === 1 && p[2] === 0) return gameCondition(p) || questCondition(p, false) || `变量 ${p[1]} ${CMP_SRC[p[4]] || '='} ${p[3]}`;
     if (p[0] === 12) { const g = parseCondScript(p[1]); return g ? condGroupsText(g, false) : ''; }
     return '';
   }

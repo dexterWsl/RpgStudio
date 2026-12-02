@@ -7,7 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { createStudio } = require('../handler.js');
 const { blankData } = require('../core/blank.js');
-const { listZip } = require('../core/zip.js');
+const { listZip, extractEntry } = require('../core/zip.js');
 const Effects = require('../core/map-effects.js');
 
 async function test() {
@@ -83,8 +83,15 @@ async function test() {
     assert.equal(zip.status, 200);
     const zipFile = path.join(temp, 'export.zip');
     fs.writeFileSync(zipFile, Buffer.from(await zip.arrayBuffer()));
-    const exported = listZip(zipFile).map(file => file.name);
-    for (const file of ['data/Map001.json', 'data/Map002.json', 'js/plugins.js', Effects.PLUGIN_FILE]) assert(exported.includes(file), file);
+    const exported = listZip(zipFile);
+    const names = exported.map(file => file.name);
+    assert(names.includes('patch.json'));
+    assert(names.includes('js/plugins.js'), 'js/plugins.js');
+    assert(names.includes(Effects.PLUGIN_FILE), Effects.PLUGIN_FILE);
+    const patchFile = path.join(temp, 'patch.json');
+    await extractEntry(zipFile, exported.find(file => file.name === 'patch.json'), patchFile);
+    const patch = JSON.parse(fs.readFileSync(patchFile, 'utf8'));
+    for (const file of ['data/Map001.json', 'data/Map002.json']) assert(patch.files.some(entry => entry.path === file), file);
     console.log('地图高低差、天气、并发保存、地图缩放和复制、插件导出均通过');
   } finally {
     server.closeAllConnections();

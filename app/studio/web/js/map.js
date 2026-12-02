@@ -79,7 +79,7 @@ async function viewMap(main, id, mode, opts = {}) {
     <div class="titlebar"><h1><span class="id num">地图 ${m.id}</span>${esc(m.name)}</h1>${m.displayName ? `<span class="tag">显示名：${esc(m.displayName)}</span>` : ''}
       <span class="sp"></span>
       <button class="small" id="mapPlay" title="跳过标题，直接从这张地图开始（开始地图就站在开始位置，别的地图找一格能站的）">▶ 在这里试玩</button>
-      <button class="small" id="mapWeather">天气</button>
+      <button class="small" id="mapWeather">天气与照明</button>
       <button class="small" id="mapEnemies">敌人设置</button>
       <button class="small" id="mapResize">调整尺寸</button>
       <button class="small" id="mapProps">地图属性</button>
@@ -379,10 +379,11 @@ function drawTools() {
   const T = [['pen', '铅笔'], ['rect', '矩形'], ['fill', '油漆桶'], ['eraser', '橡皮'], ['pick', '吸管']];
   const layers = [[-1, '自动'], [0, '1'], [1, '2'], [2, '3'], [3, '4']];
   box.innerHTML = `<div class="grp">${T.map(([k, t]) => `<button data-tool="${k}" class="${ME.tool === k ? 'on' : ''}">${t}</button>`).join('')}</div>
-    ${ME.mode === 'tiles' ? `<span class="lbl">图层</span><div class="grp" title="自动：A 页画地面，B~E 叠在上面">${layers.map(([k, t]) => `<button data-layer="${k}" class="${ME.layer === k ? 'on' : ''}">${t}</button>`).join('')}</div>` : ''}
+    ${ME.mode === 'tiles' ? `<span class="lbl">图层</span><div class="grp" title="自动：A 页画地面，B~E 叠在上面">${layers.map(([k, t]) => `<button data-layer="${k}" class="${ME.layer === k ? 'on' : ''}">${t}</button>`).join('')}</div><button id="replaceSame" title="用吸管点要换掉的图块，再在右侧选新图块">替换相同图块</button>` : ''}
     <div class="grp"><button id="undoB" ${ME.undo.length ? '' : 'disabled'}>撤销</button><button id="redoB" ${ME.redo.length ? '' : 'disabled'}>重做</button></div>
     ${zoomTools()}${saveTools()}`;
   $$('[data-tool]', box).forEach(b => b.onclick = () => { ME.tool = b.dataset.tool; drawTools(); });
+  if ($('#replaceSame', box)) $('#replaceSame', box).onclick = () => replaceSameTiles().catch(e => toast(e.message, true));
   $$('[data-layer]', box).forEach(b => b.onclick = () => { ME.layer = Number(b.dataset.layer); drawTools(); });
   $('#undoB').onclick = undo; $('#redoB').onclick = redo;
   bindTools();
@@ -564,6 +565,7 @@ function pickAt(p) {
     return;
   }
   const id = ME.layer >= 0 ? ME.data[idx(ME.layer, p.x, p.y)] : TM.topTile(ME.data, ME.w, ME.h, p.x, p.y);
+  ME.replaceFrom = id;
   selectTile(id);
   if (ME.tool === 'pick' || ME.tool === 'eraser') { ME.tool = 'pen'; drawTools(); }
 }
@@ -755,15 +757,16 @@ async function mapWeatherDialog() {
   const editor = ME, previous = editor.m.weather;
   let stopPreview;
   try {
-    await openDialog(`<header><h3>地图天气</h3></header>
+    await openDialog(`<header><h3>地图天气与照明</h3></header>
       <div class="dbody"><div class="fgrid">
+        <label for="mw_light">随主角照明（格）</label><div><input type="number" min="0" max="16" id="mw_light" value="${editor.m.lightRadius || 0}"><span class="dim">0 为正常亮度，1～16 为黑暗地图的光圈半径</span></div>
         <label for="mw_type">进图天气</label><select id="mw_type">${FX.WEATHER_TYPES.map(type => `<option value="${type}" ${type === previous.type ? 'selected' : ''}>${WEATHER_LABELS[type]}</option>`).join('')}</select>
         <label for="mw_power">强度</label><div class="weather-power"><input id="mw_power" type="range" min="1" max="9" value="${previous.power}"><output for="mw_power" class="num">${previous.power}</output></div>
         <label for="mw_time">过渡（秒）</label><input id="mw_time" type="number" min="0" max="10" step="0.1" value="${previous.frames / 60}">
       </div>
       <canvas class="weather-preview" width="560" height="220" aria-label="天气预览"></canvas>
       <div class="fnote">从其他地图进入时应用。剧情途中可用事件的「天气」指令切换。</div><div id="mw_error" role="alert"></div></div>
-      <footer><span class="sp"></span><button data-x>取消</button><button class="primary" data-ok>保存天气</button></footer>`,
+      <footer><span class="sp"></span><button data-x>取消</button><button class="primary" data-ok>保存设置</button></footer>`,
     (d, done) => {
       const type = $('#mw_type', d), power = $('#mw_power', d), time = $('#mw_time', d);
       const save = $('[data-ok]', d);
@@ -778,11 +781,13 @@ async function mapWeatherDialog() {
       $('[data-x]', d).onclick = () => done(null);
       save.onclick = async () => {
         const seconds = time.disabled ? 1 : time.valueAsNumber;
+        const radius = $('#mw_light',d).valueAsNumber;
+        if (!Number.isInteger(radius) || radius<0 || radius>16) { $('#mw_error', d).textContent='照明半径要填 0～16 的整数'; return; }
         if (!(seconds >= 0 && seconds <= 10)) { $('#mw_error', d).textContent = '过渡时间要在 0~10 秒之间'; return; }
         save.disabled = true;
         try {
-          const r = await api('map/weather', { map: editor.id, previous, weather: { type: type.value, power: Number(power.value), frames: Math.round(seconds * 60) } });
-          editor.m.weather = r.weather;
+          const r = await api('map/weather', { map: editor.id, previous, previousRadius:editor.m.lightRadius || 0, lightRadius:radius, weather: { type: type.value, power: Number(power.value), frames: Math.round(seconds * 60) } });
+          editor.m.weather = r.weather; editor.m.lightRadius = radius;
           const label = ME === editor && $('#mapWeatherLabel');
           if (label) {
             label.hidden = r.weather.type === 'inherit';
@@ -972,28 +977,81 @@ async function mapPropsDialog() {
     });
   if (r) { toast('已保存地图属性'); await refreshMaps(); render(); }
 }
-async function newMapDialog(parentId) {
+function sameTile(a, b) {
+  if (!a || !b) return a === b;
+  if (TM.isAuto(a) && TM.isAuto(b)) return TM.kindOf(a) === TM.kindOf(b);
+  return a === b;
+}
+function swappedTile(old, from, to) {
+  if (TM.isAuto(from) && TM.isAuto(to)) return TM.kindBase(TM.kindOf(to)) + TM.shapeOf(old);
+  return to;
+}
+async function replaceSameTiles() {
+  const from = ME.replaceFrom;
+  const to = ME.sel && ME.sel.w === 1 && ME.sel.h === 1 ? ME.sel.ids[0][0] : null;
+  if (!from) { toast('先用吸管点一块要换掉的图块', true); return; }
+  if (to == null) { toast('在右侧只选一块新图块', true); return; }
+  if (sameTile(from, to) && from === to) { toast('新旧图块是同一块'); return; }
+  const n = ME.w * ME.h, hits = [];
+  for (let z = 0; z < 4; z++) for (let i = 0; i < n; i++) if (sameTile(ME.data[z * n + i], from)) hits.push(z * n + i);
+  if (!hits.length) { toast('这张地图上没有这种图块', true); return; }
+  const ok = await confirmDialog('替换相同图块', `把 ${hits.length} 格「${tileLabel(from)}」换成「${tileLabel(to)}」。`, '替换');
+  if (!ok) return;
+  const out = [];
+  for (const i of hits) {
+    const next = swappedTile(ME.data[i], from, to);
+    if (next === ME.data[i]) continue;
+    out.push([i, ME.data[i], next]);
+    ME.data[i] = next;
+  }
+  const cells = out.map(([i]) => { const p = i % n; return [p % ME.w, Math.floor(p / ME.w)]; });
+  const extra = cells.length ? TM.refreshAuto(ME.data, ME.w, ME.h, cells) : [];
+  commit(out.concat(extra));
+  redrawIdx(out.concat(extra).map(c => c[0]));
+  toast(`已替换 ${out.length} 格`);
+}
+async function newMapDialog(parentId, preferTemplate) {
   if (S.dirty && !confirm('地图的修改还没保存，确定继续？')) return;
   const parent = S.maps.find(m => m.id === parentId);
   let tsId = 1;
   if (parentId && ME && ME.id === parentId) tsId = ME.m.props.tilesetId;
-  const opts = await tilesetOptions(tsId);
+  const [opts, pack] = await Promise.all([tilesetOptions(tsId), api('map/layouts')]);
   const r = await openDialog(`<header><h3>新建地图${parent ? `（放在「${esc(parent.name)}」下面）` : ''}</h3></header>
     <div class="dbody"><div class="fgrid">
       <label for="nm_n">名字</label><input id="nm_n" maxlength="40" placeholder="例：灯塔地下室">
+      <label for="nm_layout">模板</label><select id="nm_layout"><option value="">空白地图</option>${pack.layouts.map(item => `<option value="${esc(item.id)}">${esc(item.name)}（${item.width}×${item.height}）</option>`).join('')}</select>
       <label>大小</label><span style="display:flex;gap:6px;align-items:center"><input id="nm_w" type="number" class="num" min="1" max="256" style="width:90px" value="17"><span>×</span><input id="nm_h" type="number" class="num" min="1" max="256" style="width:90px" value="13"></span>
       <label for="nm_t">图块集</label><select id="nm_t">${opts}</select>
-    </div><div class="fnote">17 × 13 正好是一屏。新地图是空的，建好后切到「图块」开始画。</div><div id="nmErr"></div></div>
+    </div><div class="fnote" id="nm_layout_note">17 × 13 正好是一屏。新地图是空的，建好后切到「图块」开始画。</div><div id="nmErr"></div></div>
     <footer><span class="sp"></span><button data-x>取消</button><button class="primary" data-ok>新建地图</button></footer>`,
     (d, done) => {
       $('#nm_n', d).focus();
+      const layout = $('#nm_layout', d);
+      const applyLayout = () => {
+        const item = pack.layouts.find(x => x.id === layout.value);
+        $('#nm_w', d).disabled = $('#nm_h', d).disabled = $('#nm_t', d).disabled = !!item;
+        $('#nm_layout_note', d).textContent = item
+          ? `${item.width} × ${item.height}。${item.hint} 用基础图块画，工程里已经有这套图块就不会再导入。建好后可以一键换成自己的图块。`
+          : '17 × 13 正好是一屏。新地图是空的，建好后切到「图块」开始画。';
+      };
+      layout.onchange = applyLayout;
+      if (preferTemplate && pack.layouts[0]) { layout.value = pack.layouts[0].id; applyLayout(); }
       $('[data-x]', d).onclick = () => done(null);
       $('[data-ok]', d).onclick = async () => {
-        try { const x = await api('map/create', { name: $('#nm_n', d).value, parentId, width: Number($('#nm_w', d).value), height: Number($('#nm_h', d).value), tilesetId: Number($('#nm_t', d).value) }); done(x.id); }
-        catch (e) { $('#nmErr', d).innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+        try {
+          const made = layout.value
+            ? await api('map/layout', { kind: layout.value, name: $('#nm_n', d).value, parentId })
+            : await api('map/create', { name: $('#nm_n', d).value, parentId, width: Number($('#nm_w', d).value), height: Number($('#nm_h', d).value), tilesetId: Number($('#nm_t', d).value) });
+          done(made);
+        } catch (e) { $('#nmErr', d).innerHTML = `<div class="err">${esc(e.message)}</div>`; }
       };
     });
-  if (r) { S.dirty = false; toast('已新建地图 ' + r); if (parentId) S.open.add(parentId); remember(); await refreshMaps(); location.hash = `#/map/${r}/tiles`; }
+  if (r) {
+    S.dirty = false;
+    const id = r.id || r;
+    toast(r.imported === true ? '已新建地图，并导入了基础图块' : r.imported === false ? '已新建地图。基础图块已经有了，没有再导入' : '已新建地图 ' + id);
+    if (parentId) S.open.add(parentId); remember(); await refreshMaps(); location.hash = `#/map/${id}/tiles`;
+  }
 }
 async function copyMap() {
   if (S.dirty) { toast('先保存或放弃地图修改', true); return; }

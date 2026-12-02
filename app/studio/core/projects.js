@@ -2,11 +2,13 @@
 // 工程列表：系统里可以放好几个 RPG Maker 游戏，切换着改
 //   内置工程（启动时指定的那个，独立启动时就是 --project）+ 导入的工程
 //   导入方式：复制一份进系统（mode = copy，放在 dir/<id>/）或者直接改原文件夹（mode = inplace）
-//   列表存在 dir/projects.json：{ current, list: [{ id, name, gameDir, mode, source, addedAt }] }
+//   列表存在 dir/projects.json：{ current, list: [{ id, name, gameDir, mode, source, addedAt, baselineKey }] }
+//   addedAt 只表示何时加进列表。原版在 dir/_baselines/<baselineKey>/，再导入同一个游戏不会重拍。
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { listZip, extractEntry } = require('./zip.js');
+const Patch = require('./patch.js');
 
 const val = v => (typeof v === 'function' ? v() : v);
 const SKIP = /(^|\/)(__MACOSX|\.DS_Store|Thumbs\.db|desktop\.ini)(\/|$)/i;
@@ -98,13 +100,44 @@ function createRegistry(o) {
     save({ ...d, current: id });
   }
   const newId = () => 'p' + Date.now().toString(36) + crypto.randomBytes(2).toString('hex');
+  function baselineDir(p) {
+    if (!p || !p.baselineKey || !/^[\w-]{1,80}$/.test(p.baselineKey)) return '';
+    const folder = path.join(dir(), '_baselines', p.baselineKey);
+    return fs.existsSync(path.join(folder, 'manifest.json')) ? folder : '';
+  }
+  function rememberBaseline(entry) {
+    const root = entry.gameDir;
+    if (!['data/System.json', 'www/data/System.json'].some(rel => fs.existsSync(path.join(root, rel)))) return;
+    entry.baselineKey = Patch.baselineKey(root);
+    Patch.ensureBaseline(path.join(dir(), '_baselines', entry.baselineKey), root);
+  }
   function add(p, makeCurrent = true) {
     const d = load();
     const entry = { id: p.id || newId(), name: String(p.name || '').trim().slice(0, 60) || '新工程', gameDir: path.resolve(p.gameDir), mode: p.mode, source: p.source || '', addedAt: p.addedAt || Date.now() };
+    rememberBaseline(entry);
     d.list = [...d.list.filter(x => x.id !== entry.id), entry];
     if (makeCurrent) d.current = entry.id;
     save(d);
     return entry;
+  }
+  // 用指定文件夹重拍原版。同一个 gameId 再导入不会走这里，所以不会把改过的目录当成原版。
+  function setBaseline(id, sourceDir) {
+    const d = load();
+    const p = d.list.find(x => x.id === id);
+    if (!p) throw new Error(id === 'main' ? '内置工程不用指定原版' : '没有这个工程');
+    const abs = path.resolve(String(sourceDir || '').trim().replace(/^["']|["']$/g, ''));
+    const info = inspectGame(abs);
+    if (!info.ok) throw new Error(info.error);
+    const oursKey = Patch.baselineKey(p.gameDir);
+    const sourceKey = Patch.baselineKey(abs);
+    if (oursKey.startsWith('game-') && sourceKey.startsWith('game-') && oursKey !== sourceKey) throw new Error('这不是同一个游戏');
+    const key = sourceKey.startsWith('game-') || oursKey.startsWith('game-')
+      ? (sourceKey.startsWith('game-') ? sourceKey : oursKey)
+      : (p.baselineKey && /^[\w-]{1,80}$/.test(p.baselineKey) ? p.baselineKey : oursKey);
+    Patch.captureBaseline(path.join(dir(), '_baselines', key), abs);
+    p.baselineKey = key;
+    save(d);
+    return p;
   }
   function rename(id, name) {
     const d = load();
@@ -121,6 +154,7 @@ function createRegistry(o) {
     d.list = d.list.filter(x => x.id !== id);
     if (d.current === id) d.current = '';
     save(d);
+    // 原版快照留着：同一个游戏再导入时还要拿它做对照，不能跟着工程一起删
     if (deleteFiles && p.mode === 'copy') {
       const target = path.resolve(p.gameDir);
       if (target.startsWith(dir() + path.sep)) fs.rmSync(target, { recursive: true, force: true });
@@ -183,7 +217,7 @@ function createRegistry(o) {
     return { project: add({ id, name: o2.name || info.title, gameDir: dest, mode: 'copy', source: root }), info };
   }
 
-  return { dir, list, current, get, use, add, rename, remove, backupsDir, importZip, importFolder, inspectGame, dirSize };
+  return { dir, list, current, get, use, add, rename, remove, setBaseline, baselineDir, backupsDir, importZip, importFolder, inspectGame, dirSize };
 }
 
 module.exports = { createRegistry, findGameRoot, inspectGame };

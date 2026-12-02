@@ -26,7 +26,7 @@ async function render(o = {}) {
   // 没有能打开的游戏时只有「工程」页能用
   if (!S.project && r.name !== 'projects') { if (PROJ) { location.hash = '#/projects'; return; } }
   document.body.classList.remove('navopen');
-  $$('#navlinks a').forEach(a => a.classList.toggle('on', a.dataset.k === (r.name === 'names' ? r.a : r.name)));
+  markNavLinks(r);
   markNav(r);
   // 小人的侧栏只在小人库里有用，离开就关掉（引用侧栏照旧跟着走）
   if (S.side && (S.side.kind === 'characters' || S.side.kind === 'faces') && r.name !== 'sprites') closeSide();
@@ -48,6 +48,7 @@ async function render(o = {}) {
     else if (r.name === 'settlements') await viewSettlements(main, r.a);
     else if (r.name === 'inventory') await viewInventory(main, r.a);
     else if (r.name === 'plugins') await viewPlugins(main, r.a, r.b);
+    else if (r.name === 'games') await viewGames(main, r.a);
     else if (r.name === 'quests') await viewQuests(main, r.a);
     else if (r.name === 'projects') await viewProjects(main, r.a);
     else if (r.name === 'assets') await viewAssets(main);
@@ -125,8 +126,9 @@ function drawNav() {
         ${ch.length && open ? `<div class="kid">${ch.map(node).join('')}</div>` : ''}</div>`;
     };
     box.innerHTML = `<div class="tree">${(kids.get(0) || []).map(node).join('') || '<div class="faint" style="padding:10px">没有地图</div>'}</div>
-      <div style="padding:10px 4px"><button class="small" id="newMapTop">新建地图</button></div>`;
+      <div style="padding:10px 4px;display:flex;gap:6px;flex-wrap:wrap"><button class="small" id="newMapTop">新建地图</button><button class="small" id="newMapTemplate">地图模板</button></div>`;
     $('#newMapTop').onclick = () => newMapDialog(0);
+    $('#newMapTemplate').onclick = () => newMapDialog(0, true);
     $$('[data-tw]', box).forEach(b => b.onclick = e => {
       e.preventDefault(); e.stopPropagation();
       const id = Number(b.dataset.tw);
@@ -136,6 +138,48 @@ function drawNav() {
   }
   markNav(route());
 }
+function savedNavGroup() {
+  try {
+    const raw = JSON.parse(localStorage.getItem('studio.nav') || '"base"');
+    if (raw === 'extra') return 'extra';
+    if (raw && typeof raw === 'object' && raw.extra && raw.base === false) return 'extra';
+  } catch { /* 记不住就停在基础 */ }
+  return 'base';
+}
+function showNavGroup(id, save) {
+  if (id !== 'extra') id = 'base';
+  $$('#navlinks .navgroup').forEach(g => g.classList.toggle('open', g.dataset.group === id));
+  $$('#navlinks .navswitch .navgroup-h').forEach(b => {
+    const on = b.dataset.group === id;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  if (save) localStorage.setItem('studio.nav', JSON.stringify(id));
+}
+function markNavLinks(r) {
+  const key = r.name === 'names' ? (r.a === 'var' ? 'var' : 'switch') : (r.name === 'map' || r.name === 'event' ? 'map' : r.name);
+  let group = '';
+  $$('#navlinks [data-k]').forEach(a => {
+    const on = a.dataset.k === key;
+    a.classList.toggle('on', on);
+    if (on) group = a.closest('.navgroup').dataset.group;
+  });
+  if (group && !$(`#navlinks .navgroup[data-group="${group}"]`).classList.contains('open')) showNavGroup(group, false);
+}
+function bindNavGroups() {
+  showNavGroup(savedNavGroup(), false);
+  $$('#navlinks .navswitch .navgroup-h').forEach(b => b.onclick = () => showNavGroup(b.dataset.group, true));
+  const navMaps = $('#navMaps');
+  if (navMaps) navMaps.onclick = () => {
+    setTab('maps');
+    const r = route();
+    if (r.name === 'map' || r.name === 'event') return;
+    const roots = (S.maps || []).filter(m => !m.parentId).sort((a, b) => a.order - b.order);
+    const id = (roots[0] || (S.maps || [])[0])?.id;
+    if (id) location.hash = '#/map/' + id;
+  };
+}
+bindNavGroups();
 function markNav(r) {
   $$('#navlist a').forEach(a => a.classList.toggle('on', !!(
     (a.dataset.map && (r.name === 'map' || r.name === 'event') && Number(a.dataset.map) === Number(r.a)) ||

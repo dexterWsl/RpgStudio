@@ -302,6 +302,73 @@ function paint(text) {
   }).join('\n') + '\n';
 }
 
+function scriptInsertBar() {
+  return `<div class="edins" role="toolbar" aria-label="插入"><span class="edins-k">插入</span>
+    <button type="button" class="small" data-ins="say" title="一句台词（选说话的人）">台词</button>
+    <button type="button" class="small" data-ins="choice" title="一组选项，每个选项下面写各自的内容">选项</button>
+    <button type="button" class="small" data-ins="if" title="条件分支：如果 … 否则 …">如果</button>
+    ${writingToolGroup('事件', `<button type="button" class="small" data-ins="tp" title="传送：在地图上点要去的格子">传送</button>
+      <button type="button" class="small" data-ins="scene" title="在这里播另一个场景 / 公共事件">场景</button>
+      <button type="button" class="small" data-ins="quest">任务</button><button type="button" class="small" data-ins="game">游戏</button><button type="button" class="small" data-ins="shop">商店</button>`)}
+    ${writingToolGroup('数值', `<button type="button" class="small" data-ins="var">变量</button>
+      <button type="button" class="small" data-ins="switch">开关</button>
+      <button type="button" class="small" data-ins="item">物品</button>
+      <button type="button" class="small" data-ins="settlement" title="执行一组物品、变量和开关指令">结算</button>`)}
+    ${writingToolGroup('演出', `<button type="button" class="small" data-ins="pic">图片</button>
+      <button type="button" class="small" data-ins="weather" title="在剧情执行到这里时切换天气">天气</button>
+      <button type="button" class="small" data-ins="wait" title="停几秒">等待</button>
+      <button type="button" class="small" data-ins="float" title="字从人物头上飘起来">飘字</button>
+      <button type="button" class="small" data-ins="act" title="人物走几步、转身、冒气泡（移动路线）">移动</button>
+      <button type="button" class="small" data-ins="balloon" title="人物头上冒气泡：！ ？ ♪ ♥ 怒 汗 乱 … 灯 Zzz">气泡</button>`)}
+  </div>`;
+}
+function openScriptDialog(title, text, opts = {}) {
+  const mapId = opts.mapId || 0;
+  return openDialog(`<header><h3>${esc(title)}</h3><button class="quiet small" data-x>关闭</button></header>
+    <div class="dbody">${scriptInsertBar()}
+      <textarea id="gmScript" class="gm-script" spellcheck="false" aria-label="剧情写法" placeholder="#图 图片名&#10;#等待 1&#10;#气泡 ：到了"></textarea>
+    </div><footer><span class="sp"></span><button data-x>取消</button><button class="primary" data-ok>确定</button></footer>`,
+    (d, done) => {
+      d.classList.add('dlg-wide');
+      bindMenu(d);
+      const ta = $('#gmScript', d);
+      ta.value = text || '';
+      const insert = s => {
+        const a = ta.selectionStart, b = ta.selectionEnd, v = ta.value;
+        const before = v.slice(0, a), after = v.slice(b);
+        const pre = before && !before.endsWith('\n') ? '\n' : '';
+        const post = after && !after.startsWith('\n') ? '\n' : '';
+        ta.value = before + pre + s + post + after;
+        const pos = (before + pre + s).length;
+        ta.focus(); ta.setSelectionRange(pos, pos);
+      };
+      const go = {
+        say: async () => { const n = await pickDialog('插入人物', 'lookup?kind=actor'); if (n) insert(n + '：'); },
+        choice: async () => { const t = await choiceBuilder(); if (t) insert(t); },
+        if: async () => { const c = await ifBuilder(); if (c) insert('#如果 ' + c + '\n#结束'); },
+        tp: async () => { const t = await transferDialog(mapId); if (t) insert(transferLine(t)); },
+        scene: async () => { const n = await scenePicker(); if (n) insert('#场景 ' + n); },
+        quest: async () => { const line = await questCommandDialog(); if (line) insert(line); },
+        game: async () => { await insertOrEditGame(ta, mapId, insert); },
+        shop: async () => { const block = await shopWritingBlock(); if (block) insert(block); },
+        var: async () => { const n = await pickNameOrCreate('插入变量', 'var'); if (n) insert('#变量 ' + n + ' + 1'); },
+        switch: async () => { const n = await pickNameOrCreate('插入开关', 'switch'); if (n) insert('#开关 ' + n + ' 开'); },
+        item: async () => { const n = await pickDialog('插入物品', 'lookup?kind=item'); if (n) insert('#物品 ' + n + ' +1'); },
+        settlement: async () => { const n = await settlementPicker(); if (n) insert('#结算 ' + n); },
+        pic: async () => { const n = await pickDialog('插入图片', 'images?sub=pictures', true); if (n) insert('#图 ' + n); },
+        weather: async () => { const line = await weatherDialog(); if (line) insert(line); },
+        wait: async () => { const sec = await promptDialog('等待', '停几秒', '1'); if (sec && Number(sec) > 0) insert('#等待 ' + sec); },
+        float: async () => { const who = await whoDialog('飘字：字从谁头上冒出来', ['画面']); if (who) insert('#飘字 ' + who + '：'); },
+        act: async () => { const who = await whoDialog('移动路线：谁动'); if (who) insert('#移动 ' + who + ' '); },
+        balloon: async () => { const l = await balloonLine('本事件'); if (l) insert(l); },
+      };
+      $$('[data-ins]', d).forEach(b => b.onclick = () => Promise.resolve(go[b.dataset.ins]()).catch(e => toast(e.message, true)));
+      $$('[data-x]', d).forEach(b => b.onclick = () => done(null));
+      $('[data-ok]', d).onclick = () => done(ta.value.trim());
+      ta.focus();
+    });
+}
+
 function editBox(box, pg, at) {
   const sc = pg.script;
   if (!sc.editable) {
@@ -322,7 +389,7 @@ function editBox(box, pg, at) {
           <button class="small" id="insIf" title="条件分支：如果 … 否则 …">如果</button>
           ${writingToolGroup('事件', `<button class="small" id="insTp" title="传送：在地图上点要去的格子">传送</button>
             <button class="small" id="insScene" title="在这里播另一个场景 / 公共事件">场景</button>
-            <button class="small" id="insQuest">任务</button><button class="small" id="insShop">商店</button>`)}
+            <button class="small" id="insQuest">任务</button><button class="small" id="insGame">游戏</button><button class="small" id="insShop">商店</button>`)}
           ${writingToolGroup('数值', `<button class="small" id="insVar">变量</button>
             <button class="small" id="insSwitch">开关</button>
             <button class="small" id="insItem">物品</button>
@@ -493,6 +560,10 @@ function editBox(box, pg, at) {
       return;
     }
     collectSettlementSelection(ta).catch(error => toast(error.message, true));
+  };
+  $('#insGame', box).onclick = async () => {
+    try { await insertOrEditGame(ta,at.map,insert); }
+    catch (error) { toast(error.message,true); }
   };
   $('#insQuest', box).onclick = async () => {
     try { const line = await questCommandDialog(); if (line) insert(line); }

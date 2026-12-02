@@ -17,6 +17,7 @@ const { readShop } = require('./shop.js');
 const { sheets: diagonalSheets } = require('./directions.js');
 const { rulesOf, describePassive } = require('./variable-rules.js');
 const layered = require('./layered-portrait.js');
+const Games = require('./games.js');
 
 const SCRIPT_REFS = [
   [/\$gameSwitches\.(?:setValue|value)\(\s*(\d+)\s*[,)]/g, 'switch'],
@@ -288,10 +289,58 @@ function createXref(project, describer) {
   }
 
   // 全文搜索
+  function gameEntrances(query, limit) {
+    const normalize = text => text.normalize('NFKC').toLowerCase().replace(/\s+/g, '');
+    const needle = normalize(query);
+    const definitions = new Map(Games.games(P.read('System.json')).filter(g =>
+      [g.name, g.kind].some(label => normalize('#游戏 ' + label).includes(needle))
+    ).map(g => [g.id, g]));
+    if (!definitions.size) return [];
+
+    const common = P.read('CommonEvents.json') || [];
+    const calls = new Map(), parents = new Map(), pending = [];
+    function remember(ce, id) {
+      if (!calls.has(ce)) calls.set(ce, new Set());
+      if (calls.get(ce).has(id)) return;
+      calls.get(ce).add(id);
+      pending.push([ce,id]);
+    }
+    function launched(c) {
+      const m = Games.read(c);
+      return m && m[2] !== 'failEnd' && definitions.get(Number(m[1]));
+    }
+    for (const ce of common) if (ce) for (const c of ce.list || []) {
+      const game = launched(c);
+      if (game) remember(ce.id, game.id);
+      if (c?.code === 117) {
+        const target = c.parameters[0];
+        if (!parents.has(target)) parents.set(target,new Set());
+        parents.get(target).add(ce.id);
+      }
+    }
+    for (let i=0; i<pending.length; i++) {
+      const [ce,id]=pending[i];
+      for (const parent of parents.get(ce)||[]) remember(parent,id);
+    }
+    const hits=[];
+    function inspect(at, list, owner) {
+      for (const [line,c] of list.entries()) {
+        const game=launched(c), ce=c?.code===117 ? c.parameters[0] : 0;
+        for (const id of game ? [game.id] : calls.get(ce)||[]) {
+          if(hits.length>=limit) return;
+          const g=definitions.get(id);
+          hits.push({type:'game-entry',at,line,text:'#游戏 '+g.name,kind:g.kind,
+            ...(at.type==='map'?{x:owner.x,y:owner.y}:{}),via:ce ? common[ce]?.name || '公共事件 '+ce : ''});
+        }
+      }
+    }
+    each((at,list,cond,owner)=>{if(at.type!=='troop' && hits.length<limit)inspect(at,list,owner);});
+    return hits;
+  }
   function search(q, limit = 200) {
     const want = String(q || '').trim().toLowerCase();
     if (!want) return [];
-    const hits = [];
+    const hits = gameEntrances(want,limit);
     const push = h => { if (hits.length < limit) hits.push(h); };
     const match = s => String(s || '').toLowerCase().includes(want);
     for (const kind of ['switch', 'var']) for (const r of P.rows(kind)) if (r.name && match(r.name)) push({ type: kind, id: r.id, text: r.name });

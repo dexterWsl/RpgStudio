@@ -24,6 +24,23 @@ const stat = { lists: 0, withText: 0, editable: 0, edit: 0, del: 0, guard: 0, �
 const fails = [], reasons = {};
 const fail = (w, m) => fails.push(w + '：' + m);
 
+// 导入的旧数据可能含有特殊缩进，原样保存必须保留这些指令。
+const unusualIndents = [
+  { code: 102, indent: 0, parameters: [['甲', '乙'], -1, 0, 2, 0] },
+  { code: 402, indent: 0, parameters: [0, '甲'] },
+  { code: 101, indent: 0, parameters: ['', 0, 0, 2, ''] },
+  { code: 401, indent: 0, parameters: ['原有台词'] },
+  { code: 0, indent: 0, parameters: [] },
+  { code: 402, indent: 0, parameters: [1, '乙'] },
+  { code: 0, indent: 1, parameters: [] },
+  { code: 404, indent: 0, parameters: [] },
+  { code: 0, indent: 0, parameters: [] },
+];
+const imported = T.merger.analyzeList(unusualIndents, { baseIndent: 0 });
+if (J(T.merger.mergeList(unusualIndents, imported.text, { analysis: imported }).list) !== J(unusualIndents)) {
+  fail('旧版事件', '不改直接保存时改变了原有缩进');
+}
+
 T.xref.each((at, list) => {
   if (at.type === 'troop') return;
   stat.lists++;
@@ -82,7 +99,7 @@ T.xref.each((at, list) => {
   }
   // 选项：改字 / 加一个 / 删一个（第一个「显示选项」）
   const s = l => stripBar(l).trim();
-  const isHead = x => /^■ 选项($|（|：)/.test(x);
+  const isHead = x => /^■\s*选项($|（|：)/.test(x) || /^[#＃]\s*选项(?:$|[\s:：])/.test(x);
   const c0 = lines.findIndex(l => isHead(s(l)));
   if (c0 >= 0) {
     // 这个选项的分支行、按取消时、选项结束（跳过里面套着的选项）

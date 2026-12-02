@@ -117,7 +117,18 @@ function mountBlocks(host, ed) {
       }
       r.end = b;
     }
-    // 原来的选项：「■ 选项」下面同一层的「■ 选了」都是它的
+    // 「#选项 A | B」后面紧跟原来的「■ 选了」：这是已有选项的开头，不是新写的一组
+    for (let a = 0; a < out.length; a++) {
+      const r = out[a];
+      if (r.kind !== 'choice') continue;
+      for (let b = a + 1; b < out.length; b++) {
+        if (out[b].kind === 'blank') continue;
+        if (out[b].bars < r.bars) break;
+        if (out[b].bars === r.bars && (out[b].kind === 'branch' || out[b].kind === 'cancel' || (out[b].kind === 'end' && /^■\s*选项结束/.test(out[b].body)))) r.kind = 'chead';
+        break;
+      }
+    }
+    // 原来的选项：「#选项」下面同一层的「■ 选了」都是它的
     for (let a = 0; a < out.length; a++) {
       const r = out[a];
       if (r.kind !== 'chead') continue;
@@ -417,6 +428,10 @@ function mountBlocks(host, ed) {
   async function editChip(i, el) {
     const r = rows[i], c = chip(r.inner);
     const replace = inner => { if (inner) setRow(i, inner); };
+    if(c.verb==='游戏' && !/\s(?:不?通关)(?:\s|$)/.test(c.rest)){
+      try { replace(await editGameCall(r.inner)); } catch(e){toast(e.message,true);}
+      return;
+    }
     if (c.verb === '天气') {
       try {
         const parsed = await api('line/parse?text=' + enc(r.inner));

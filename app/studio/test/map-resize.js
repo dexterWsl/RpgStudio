@@ -8,7 +8,7 @@ const { createStudio } = require('../handler.js');
 const { blankData } = require('../core/blank.js');
 const { blankPage, END } = require('../lib/util.js');
 const Effects = require('../core/map-effects.js');
-const { listZip } = require('../core/zip.js');
+const { listZip, extractEntry } = require('../core/zip.js');
 
 async function test() {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-map-resize-'));
@@ -33,6 +33,9 @@ async function test() {
   files['CommonEvents.json'][1] = { id: 1, trigger: 0, name: '移动船', list: [command(202, [0, 0, 1, 7, 6]), END()] };
   files['Troops.json'][1] = { id: 1, name: '战斗后传送', members: [], pages: [{ conditions: {}, list: [command(201, [0, 1, 7, 6, 2, 0]), END()] }] };
   system.boat = { ...system.boat, startMapId: 1, startX: 3, startY: 4 };
+  system.rpgStudioGames = [{ id: 1, mapId: 1, name: '地图玩法', variable: 1, clearVariable: 2,
+    start: '4,4', end: '7,6', cells: ['4,4', '7,6'], plates: ['5,5'], boxes: [1], hunter: 0,
+    tiles: { '6,6': { text: '#等待 1', list: [command(230, [60]), END()] } } }];
   fs.mkdirSync(dir, { recursive: true });
   const oldFileTime = new Date(2000, 0, 1);
   for (const [name, doc] of Object.entries(files)) {
@@ -67,6 +70,11 @@ async function test() {
     assert.equal(expanded.height, height + 3);
     await api('map/resize', payload, 400);
     const larger = await api('maptiles?id=1');
+    assert.equal(studio.project.sys().rpgStudioGames[0].start, '6,5');
+    assert.deepEqual(studio.project.sys().rpgStudioGames[0].plates, ['7,6']);
+    const beforeCrop = JSON.stringify(studio.project.sys().rpgStudioGames);
+    await api('map/update', { map: 1, width: 9 }, 400);
+    assert.equal(JSON.stringify(studio.project.sys().rpgStudioGames), beforeCrop);
     assert.equal(larger.data[cell(larger.width, larger.height, 0, 2, 1)], 6);
     const blocked = await api('map/resize', { map: 1, hash: larger.hash, edges: { left: 0, right: -14, top: 0, bottom: 0 } }, 400);
     assert.match(blocked.error, /游戏起点/);
@@ -81,6 +89,12 @@ async function test() {
     for (const [z, value] of [[0, 9], [1, 11], [4, 3], [5, 42]]) assert.equal(final.data[cell(final.width, final.height, z, 3, 3)], value);
     assert.equal(final.terrain[3 * final.width + 3], Effects.cell(2, 6));
     const p = studio.project;
+    const gameConfig = p.sys().rpgStudioGames[0];
+    assert.equal(gameConfig.start, '3,3');
+    assert.equal(gameConfig.end, '6,5');
+    assert.deepEqual(gameConfig.cells, ['3,3', '6,5']);
+    assert.deepEqual(gameConfig.plates, ['4,4']);
+    assert.deepEqual(Object.keys(gameConfig.tiles), ['5,5']);
     assert.deepEqual([p.map(1).events[1].x, p.map(1).events[1].y], [3, 3]);
     assert.deepEqual(p.map(1).events[1].pages[0].list[0].parameters, [0, 0, 4, 4, 0]);
     assert.deepEqual(p.map(1).events[1].pages[0].list[1].parameters, [1, 0, 0, 5, 5]);
@@ -95,7 +109,12 @@ async function test() {
     assert.equal(response.status, 200);
     const zip = path.join(temp, 'export.zip');
     fs.writeFileSync(zip, Buffer.from(await response.arrayBuffer()));
-    assert.deepEqual(listZip(zip).map(entry => entry.name).sort(), ['CommonEvents', 'Map001', 'Map002', 'System', 'Troops'].map(name => 'data/' + name + '.json'));
+    const packed = listZip(zip);
+    assert(packed.some(entry => entry.name === 'patch.json'));
+    const patchFile = path.join(temp, 'patch.json');
+    await extractEntry(zip, packed.find(entry => entry.name === 'patch.json'), patchFile);
+    const paths = JSON.parse(fs.readFileSync(patchFile, 'utf8')).files.map(entry => entry.path);
+    for (const name of ['CommonEvents', 'Map001', 'Map002', 'System', 'Troops']) assert(paths.includes('data/' + name + '.json'), name);
     console.log('四边扩展和裁剪、图层位置、事件与落点迁移、冲突阻止和导出均通过');
   } finally {
     server.closeAllConnections();

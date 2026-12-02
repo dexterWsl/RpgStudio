@@ -43,6 +43,7 @@ async function sceneDialog(opts = {}, st = null) {
             ${writingToolGroup('事件', `
             <button type="button" class="small" data-ins2="sc">插入场景…</button>
             <button type="button" class="small" data-ins2="quest">插入任务…</button>
+            <button type="button" class="small" data-ins2="game">插入游戏…</button>
             <button type="button" class="small" data-ins2="shop">插入商店…</button>
             <button type="button" class="small" data-ins2="tp">插入传送…</button>`)}
             ${writingToolGroup('演出', `
@@ -113,6 +114,11 @@ async function sceneDialog(opts = {}, st = null) {
           const kind = b.dataset.ins2;
           if (kind === 'collect') {
             try { await collectSettlementSelection(ta); } catch (error) { err(error.message); }
+            return;
+          }
+          if (kind === 'game') {
+            try { await insertOrEditGame(ta,p?.map,text=>insert(text+'\n')); }
+            catch (error) { err(error.message); }
             return;
           }
           if (kind === 'quest') {

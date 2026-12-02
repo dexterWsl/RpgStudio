@@ -9,23 +9,29 @@ async function loadProjects() {
 function drawProjSwitch() {
   const P = S.project;
   const box = $('#proj');
-  const title = P ? `<strong>${esc(P.title)}</strong><span class="tag">${esc(P.engine)}${P.engineVersion ? ' ' + esc(P.engineVersion) : ''}</span>` : '<strong>还没有工程</strong>';
-  if (!PROJ) { box.innerHTML = title; return; }
-  box.innerHTML = `<details class="pswitch"><summary title="${esc(P ? P.gameDir : '')}">${title}<span class="pchev" aria-hidden="true"></span></summary>
-    <div class="pmenu" role="menu">
-      ${PROJ.list.map(p => `<button type="button" role="menuitem" data-proj="${esc(p.id)}" class="${p.id === PROJ.current ? 'on' : ''}" ${p.ok ? '' : 'disabled'}>
-        <span class="pm-name">${esc(p.name)}</span><span class="pm-meta">${p.ok ? `${esc(p.engine)} · ${p.maps} 张地图${p.builtin ? ' · 内置' : p.mode === 'inplace' ? ' · 原文件夹' : ''}` : '打不开'}</span></button>`).join('')}
-      <div class="pm-sep"></div>
-      <a href="#/projects/import" role="menuitem">导入游戏…</a>
-      <a href="#/projects" role="menuitem">管理工程</a>
-      ${P ? '<button type="button" role="menuitem" id="pmSettings"><span class="pm-name">工程设置</span><span class="pm-meta">游戏配置、剧情图片编号段</span></button>' : ''}
-    </div></details>`;
-  const d = $('.pswitch', box);
-  $$('[data-proj]', box).forEach(b => b.onclick = () => { d.open = false; if (b.dataset.proj !== PROJ.current) switchProject(b.dataset.proj); });
-  $$('a', box).forEach(a => a.onclick = () => { d.open = false; });
-  if ($('#pmSettings', box)) $('#pmSettings', box).onclick = () => { d.open = false; settingsDialog(); };
+  if (!box) return;
+  const label = '<span class="gamepick-k">游戏</span>';
+  if (!PROJ) {
+    box.innerHTML = P ? `${label}<strong class="gamepick-name" title="${esc(P.gameDir || '')}">${esc(P.title)}</strong>` : `${label}<strong class="gamepick-name">还没有游戏</strong>`;
+    return;
+  }
+  const cur = PROJ.current || '';
+  box.innerHTML = `${label}<select id="gamePick" aria-label="选择游戏" title="${esc(P ? P.gameDir : '')}">
+    ${PROJ.list.map(p => `<option value="${esc(p.id)}" ${p.id === cur ? 'selected' : ''} ${p.ok ? '' : 'disabled'}>${esc(p.name)}${p.ok ? '' : '（打不开）'}</option>`).join('')}
+    <option value="__manage">管理工程…</option>
+    <option value="__import">导入游戏…</option>
+  </select>`;
+  const sel = $('#gamePick', box);
+  sel.onchange = () => {
+    const v = sel.value;
+    if (v === '__manage' || v === '__import') {
+      sel.value = cur;
+      location.hash = v === '__import' ? '#/projects/import' : '#/projects';
+      return;
+    }
+    if (v !== cur) switchProject(v);
+  };
 }
-document.addEventListener('click', e => { const d = $('.pswitch[open]'); if (d && !d.contains(e.target)) d.open = false; });
 async function switchProject(id) {
   if (S.dirty && !confirm('改的台词还没保存，确定切换工程？')) return;
   try { await api('projects/use', { id }); S.dirty = false; location.hash = '#/'; location.reload(); }
@@ -62,11 +68,11 @@ async function viewProjects(main, sub) {
       <div class="pc-main">
         <div class="pc-title"><b>${esc(p.name)}</b>${p.ok ? `<span class="tag">${esc(p.engine)}</span>` : ''}${p.id === v.current ? '<span class="tag acc">当前</span>' : ''}</div>
         <div class="pc-meta">${p.ok ? `${p.title && p.title !== p.name ? esc(p.title) + ' · ' : ''}${p.maps} 张地图${p.encryptedImages ? ' · 图片加密' : ''}` : `<span class="warnt">${esc(p.error)}</span>`}</div>
-        <div class="pc-path" title="${esc(p.gameDir)}">${p.builtin ? '内置工程 · ' : p.mode === 'inplace' ? '直接改原文件夹 · ' : '复制进系统 · '}${esc(p.gameDir)}</div>
+        <div class="pc-path" title="${esc(p.gameDir)}">${p.builtin ? '内置工程 · ' : p.mode === 'inplace' ? '直接改原文件夹 · ' : '复制进系统 · '}${p.builtin ? '' : (p.hasBaseline ? '已记下原版 · ' : '还没有原版 · ')}${esc(p.gameDir)}</div>
       </div>
       <div class="pc-acts">
         ${p.id === v.current ? (p.ok ? '<a class="tag" href="#/">打开编辑器</a>' : '') : `<button class="small ${p.ok ? 'primary' : ''}" data-use="${esc(p.id)}" ${p.ok ? '' : 'disabled'}>切换并打开</button>`}
-        ${p.builtin ? '' : moreMenu([{ id: 'pr-' + p.id, label: '改名' }, { id: 'pe-' + p.id, label: '导出改过的文件（zip）' }, { id: 'pd-' + p.id, label: p.mode === 'copy' ? '移除（连复制的文件一起删）' : '从列表里移除（原文件夹不动）', danger: true }])}
+        ${p.builtin ? '' : moreMenu([{ id: 'pr-' + p.id, label: '改名' }, v.canImportFolder ? { id: 'pb-' + p.id, label: '指定原版' } : null, v.canImportFolder ? { id: 'pm-' + p.id, label: '合进新版本' } : null, { id: 'pe-' + p.id, label: '导出改动（zip）' }, { id: 'pd-' + p.id, label: p.mode === 'copy' ? '移除（连复制的文件一起删）' : '从列表里移除（原文件夹不动）', danger: true }])}
       </div>
     </div>`).join('')}</div>
     <div class="section" id="newSec"><h2>新建游戏</h2><span class="dim">从零开始做一个 MZ 游戏：引擎从 RPG Maker MZ 自带的空白工程或者你已有的 MZ 游戏里拷</span></div>
@@ -75,7 +81,7 @@ async function viewProjects(main, sub) {
     <div class="card importbox">
       <div class="seg" id="imTabs">${v.canImportFolder ? '<button data-im="folder" class="on">本机文件夹</button>' : ''}<button data-im="zip" ${v.canImportFolder ? '' : 'class="on"'}>上传压缩包</button></div>
       <div id="imZip" ${v.canImportFolder ? 'hidden' : ''}>
-        <label class="drop" id="gameDrop"><input type="file" accept=".zip" id="gameFile" hidden><span>把游戏的 <b>zip</b> 拖到这里，或者点这里选文件</span><span class="faint">会复制一份进系统再改，原来的压缩包不动</span></label>
+        <label class="drop" id="gameDrop"><input type="file" accept=".zip" id="gameFile" hidden><span>把游戏的 <b>zip</b> 拖到这里，或者点这里选文件</span><span class="faint">整份游戏会复制进系统。当前工程已经是原游戏时，把导出的改动包拖进来，会铺到这份工程上，原版记录不动</span></label>
         <div class="upbar" id="gameBar" hidden><div class="upfill"></div><span class="uptext"></span></div>
       </div>
       <div id="imFolder" ${v.canImportFolder ? '' : 'hidden'}>
@@ -102,7 +108,12 @@ async function viewProjects(main, sub) {
       if (!n) return;
       try { await api('projects/rename', { id: p.id, name: n }); toast('已改名'); render(); } catch (e) { toast(e.message, true); }
     };
-    $('#pe-' + p.id).onclick = () => { location.href = '/api/studio/projects/export?id=' + enc(p.id); };
+    if ($('#pb-' + p.id)) $('#pb-' + p.id).onclick = () => chooseBaseline(p);
+    if ($('#pm-' + p.id)) $('#pm-' + p.id).onclick = () => mergeVersion(p);
+    $('#pe-' + p.id).onclick = () => {
+      if (!p.hasBaseline) { toast('请先指定原版，再导出', true); return; }
+      location.href = '/api/studio/projects/export?id=' + enc(p.id);
+    };
     $('#pd-' + p.id).onclick = async () => {
       const del = p.mode === 'copy';
       if (!await confirmDialog('移除工程', del ? `移除「${p.name}」并删掉复制进来的文件（${p.gameDir}）？改过的东西没导出的话会丢。` : `把「${p.name}」从列表里拿掉？原文件夹 ${p.gameDir} 不会动。`, del ? '移除并删除文件' : '移除')) return;
@@ -125,7 +136,13 @@ async function viewProjects(main, sub) {
     const set = (k, t) => { $('.upfill', bar).style.width = Math.round(k * 100) + '%'; $('.uptext', bar).textContent = t; };
     set(0, `上传 ${file.name}（${fmtBytes(file.size)}）…`);
     try {
-      const r = await uploadFile('/api/studio/upload/game?name=' + enc(file.name), file, k => set(k * 0.9, k < 1 ? `上传中 ${Math.round(k * 100)}%` : '上传完了，正在解压…'));
+      const r = await uploadFile('/api/studio/upload/game?name=' + enc(file.name), file, k => set(k * 0.9, k < 1 ? `上传中 ${Math.round(k * 100)}%` : '上传完了，正在处理…'));
+      if (r.applied != null) {
+        set(1, '改动已铺上');
+        toast(`已把改动铺到「${r.project.name}」，原版记录还是导入时那份`);
+        location.reload();
+        return;
+      }
       set(1, '导入完成');
       done(r);
     } catch (e) { bar.hidden = true; err(e.message); }
@@ -209,6 +226,43 @@ function playGame(o) {
   if (u) window.open(u, 'rpgstudio-play');
 }
 
+async function chooseBaseline(p) {
+  const chosen = await browseGameFolder('');
+  if (!chosen) return;
+  if (!await confirmDialog('指定原版', `用 ${chosen} 作为「${p.name}」的原版？已经记下的原版会被换成这一份。`, '记下原版')) return;
+  try { await api('projects/baseline', { id: p.id, path: chosen }); toast('已记下原版'); render(); }
+  catch (e) { toast(e.message, true); }
+}
+function pathDialog(title, label, value) {
+  return openDialog(`<header><h3>${esc(title)}</h3></header><div class="dbody"><label class="fnote">${esc(label)}</label><input id="pv" maxlength="400" value="${esc(value)}"></div>
+    <footer><span class="sp"></span><button data-x>取消</button><button class="primary" data-ok>确定</button></footer>`,
+    (d, done) => {
+      const inp = $('#pv', d); inp.focus(); inp.select();
+      $('[data-x]', d).onclick = () => done(null);
+      $('[data-ok]', d).onclick = () => done(inp.value.trim() || null);
+      inp.onkeydown = e => { if (e.key === 'Enter') done(inp.value.trim() || null); };
+    }).then(v => (v === undefined ? null : v));
+}
+async function mergeVersion(p) {
+  if (!p.hasBaseline) { toast('请先指定原版', true); return; }
+  const upstream = await browseGameFolder('');
+  if (!upstream) return;
+  const sep = upstream.includes('\\') ? '\\' : '/';
+  const parent = upstream.replace(/[\\/][^\\/]+$/, '') || upstream;
+  const baseName = upstream.split(/[\\/]/).filter(Boolean).pop() || '新版本';
+  const out = await pathDialog('合进新版本', '结果写到这个新文件夹，不会改新版本原来的文件', parent + sep + baseName + '-合并');
+  if (!out) return;
+  try {
+    const r = await api('projects/merge', { id: p.id, upstream, out });
+    const conflicts = r.conflicts || [];
+    if (conflicts.length) {
+      const lines = conflicts.map(c => esc(c.path + (c.id === '' || c.id == null ? '' : ' #' + c.id))).join('<br>');
+      await openDialog(`<header><h3>有 ${conflicts.length} 处冲突</h3></header><div class="dbody"><p>这些条目两边相对原版都改过。结果里留着新版本的，没有用当前工程覆盖。其余改动已经写到结果文件夹。</p><div class="fnote" style="max-height:40vh;overflow:auto">${lines}</div><p class="fnote">${esc(r.out || '')}</p></div><footer><span class="sp"></span><button class="primary" data-ok>知道了</button></footer>`,
+        (d, done) => { $('[data-ok]', d).onclick = () => done(true); });
+    }
+    toast('已写到 ' + (r.out || out));
+  } catch (e) { toast(e.message, true); }
+}
 async function browseGameFolder(initialPath) {
   return openDialog(`<header><h3>选择游戏文件夹</h3><button class="quiet small" data-x>关闭</button></header>
     <div class="dbody">

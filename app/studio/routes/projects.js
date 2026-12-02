@@ -5,7 +5,9 @@
 //   POST projects/folder {path, mode: copy|inplace, name}   导入本机文件夹
 //   POST upload/game?name=x.zip    上传 zip 导入（请求体就是文件）
 //   POST projects/rename {id, name}、projects/remove {id, deleteFiles}
-//   GET  projects/export?id=       导出导入以后改过的文件（zip）
+//   GET  projects/export?id=       对照原版导出补丁（zip）
+//   POST projects/baseline {id, path}  用这个文件夹重拍原版
+//   POST projects/merge {id, upstream, out}  把当前改动合进新版本，写到新文件夹
 //   GET  projects/engines          新建游戏时引擎能从哪拷：找到的 RPG Maker MZ、列表里的 MZ 游戏
 //   POST projects/new {title, engine: {project} | {path}, copyAssets, hero}   新建空白游戏（放进系统，切换过去）
 const fs = require('fs');
@@ -13,17 +15,7 @@ const path = require('path');
 const { need, UserError } = require('../lib/util.js');
 const { writeZip } = require('../core/zip.js');
 const Blank = require('../core/blank.js');
-const mapEffects = require('../core/map-effects.js');
-const variableRules = require('../core/variable-rules.js');
-const quests = require('../core/quests.js');
-const worldTime = require('../core/world-time.js');
-const mapEnemies = require('../core/map-enemies.js');
-const shop = require('../core/shop.js');
-const directions = require('../core/directions.js');
-const animated = require('../core/animated-portrait.js');
-const layered = require('../core/layered-portrait.js');
-const stage = require('../core/stage.js');
-const pageConditions = require('../core/page-conditions.js');
+const Patch = require('../core/patch.js');
 
 module.exports = function (ctx) {
   const reg = ctx.registry;
@@ -38,32 +30,10 @@ module.exports = function (ctx) {
       canImportFolder: ctx.canConfigure(),
       list: reg.list().map(p => {
         const info = reg.inspectGame(p.gameDir);
-        return { id: p.id, name: p.name, mode: p.mode, builtin: !!p.builtin, gameDir: p.gameDir, source: p.source || '', addedAt: p.addedAt || 0, ok: info.ok, error: info.error || '', title: info.title || '', engine: info.engine || '', maps: info.maps || 0, encryptedImages: !!info.encryptedImages };
+        return { id: p.id, name: p.name, mode: p.mode, builtin: !!p.builtin, gameDir: p.gameDir, source: p.source || '', addedAt: p.addedAt || 0, hasBaseline: !!reg.baselineDir(p), ok: info.ok, error: info.error || '', title: info.title || '', engine: info.engine || '', maps: info.maps || 0, encryptedImages: !!info.encryptedImages };
       }),
     };
   };
-  // 导入以后改过的数据、素材和工具生成的运行插件，按修改时间
-  function changedFiles(p) {
-    const since = p.addedAt || 0;   // 解压 / 复制都在登记之前做完，之后改的才算
-    const out = [];
-    const walk = (d, rel) => {
-      let list = [];
-      try { list = fs.readdirSync(d, { withFileTypes: true }); } catch { return; }
-      for (const e of list) {
-        const f = path.join(d, e.name), r = rel ? rel + '/' + e.name : e.name;
-        if (e.isDirectory()) walk(f, r);
-        else { try { if (fs.statSync(f).mtimeMs > since) out.push({ file: f, name: r }); } catch { } }
-      }
-    };
-    for (const sub of ['data', 'www/data', 'img', 'www/img', 'audio', 'www/audio', 'movies', 'www/movies']) walk(path.join(p.gameDir, sub), sub);
-    for (const rel of ['js/plugins.js', 'js/plugins/' + stage.PLUGIN + '.js', mapEffects.PLUGIN_FILE, variableRules.PLUGIN_FILE, quests.PLUGIN_FILE, worldTime.PLUGIN_FILE, mapEnemies.PLUGIN_FILE, shop.PLUGIN_FILE, directions.PLUGIN_FILE, animated.PLUGIN_FILE, layered.PLUGIN_FILE, pageConditions.PLUGIN_FILE]) {
-      for (const f of [rel, 'www/' + rel]) {
-        const full = path.join(p.gameDir, f);
-        try { if (fs.statSync(full).mtimeMs > since) out.push({ file: full, name: f }); } catch { }
-      }
-    }
-    return out;
-  }
   return {
     free: {
       get: {
@@ -101,10 +71,9 @@ module.exports = function (ctx) {
           const p = reg.get(String(q('id') || ''));
           need(p, '没有这个工程');
           need(!p.builtin, '内置工程请用它自己的导出');
-          const files = changedFiles(p);
-          need(files.length, '导入以后还没有改过任何文件');
-          need(files.reduce((n, f) => n + fs.statSync(f.file).size, 0) < 512 * 1048576, '改过的文件太多太大（超过 512MB），直接复制工程文件夹吧：' + p.gameDir);
-          const buf = writeZip(files.map(f => ({ name: f.name, data: fs.readFileSync(f.file) })));
+          const baseline = reg.baselineDir(p);
+          need(baseline, '请先指定原版文件夹');
+          const buf = writeZip(Patch.buildExport(baseline, p.gameDir).entries);
           const fname = `${p.name}-改动-${new Date().toISOString().slice(0, 10)}.zip`;
           return { raw: { status: 200, type: 'application/zip', headers: { 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(fname)}`, 'content-length': buf.length }, body: buf } };
         },
@@ -134,6 +103,26 @@ module.exports = function (ctx) {
         },
         'projects/use'(b) { off(); try { reg.use(String(b.id || '')); } catch (e) { throw new UserError(e.message); } return view(); },
         'projects/rename'(b) { off(); try { reg.rename(String(b.id || ''), b.name); } catch (e) { throw new UserError(e.message); } return view(); },
+        'projects/baseline'(b) {
+          off();
+          need(ctx.canConfigure(), '只有管理员能指定本机上的原版文件夹');
+          need(String(b.path || '').trim(), '选原版游戏的文件夹');
+          try { reg.setBaseline(String(b.id || ''), b.path); } catch (e) { throw new UserError(e.message); }
+          return view();
+        },
+        'projects/merge'(b) {
+          off();
+          need(ctx.canConfigure(), '只有管理员能把补丁合进本机上的新版本');
+          const p = reg.get(String(b.id || ''));
+          need(p, '没有这个工程');
+          need(!p.builtin, '内置工程不用这个合并');
+          const baseline = reg.baselineDir(p);
+          need(baseline, '请先指定原版文件夹');
+          need(String(b.upstream || '').trim(), '选新版本的文件夹');
+          need(String(b.out || '').trim(), '填结果文件夹');
+          try { return Patch.merge({ baselineDir: baseline, oursDir: p.gameDir, upstreamDir: b.upstream, outDir: b.out }); }
+          catch (e) { throw new UserError(e.message); }
+        },
         'projects/remove'(b) {
           off();
           try { reg.remove(String(b.id || ''), !!b.deleteFiles); } catch (e) { throw new UserError(e.message); }
@@ -159,6 +148,15 @@ module.exports = function (ctx) {
         const tmp = path.join(reg.dir(), '_uploads', Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8) + '.zip');
         await ctx.saveUpload(req, tmp, maxUpload());
         try {
+          const kind = Patch.classifyArchive(tmp);
+          if (kind === 'patch' || kind === 'overlay') {
+            const p = reg.current();
+            need(p && !p.builtin, '先导入原游戏，再把改动包拖进来');
+            const baseline = reg.baselineDir(p);
+            need(baseline, '先导入原游戏，再把改动包拖进来');
+            const applied = await Patch.applyArchive(baseline, p.gameDir, tmp);
+            return { applied: applied.length, project: p, info: reg.inspectGame(p.gameDir), view: view() };
+          }
           const r = await reg.importZip(tmp, { name: q('title') || '', source: name });
           return { project: r.project, info: r.info, files: r.files, view: view() };
         } catch (e) { throw new UserError(e.message); }

@@ -52,6 +52,13 @@ const m1 = rd('Map001.json');
 m1.width = Math.max(m1.width, 20); m1.height = Math.max(m1.height, 15);
 m1.data = new Array(m1.width * m1.height * 6).fill(0);
 for (let i = 0; i < m1.width * m1.height; i++) m1.data[i] = 1536;   // 地上铺一层能走的图块（A5 第一格）
+const { blankPage } = require('../lib/util.js');
+const firstMark = blankPage(), nextMark = blankPage();
+firstMark.list.unshift({ code: 108, indent: 0, parameters: ['<RpgStudioMark> 旧标记'] });
+nextMark.list.unshift({ code: 108, indent: 0, parameters: ['<RpgStudioMark> 新标记'] });
+nextMark.conditions.switch1Valid = true;
+nextMark.conditions.switch1Id = 10;
+m1.events[1] = { id: 1, name: '标记换页', x: 0, y: 0, note: '', pages: [firstMark, nextMark] };
 wr('Map001.json', m1);
 wr('Map002.json', { ...m1, displayName: '学校', events: [null] });
 const infos = rd('MapInfos.json');
@@ -124,6 +131,15 @@ const ok = (c, m) => { if (c) { pass++; console.log('  ✓ ' + m); } else { fail
   console.log('场景独立：');
   const s0 = await state();
   ok(s0.map === 1 && s0.sheet === 'Hero' && s0.followers, '开始：在地图 1，主角 Hero，队友跟着 ' + JSON.stringify(s0));
+  await page.waitForFunction(() => SceneManager._scene._spriteset._rsFloatLayer._map.has(-1));
+  await page.evaluate(() => {
+    window.previousMarkBitmap = SceneManager._scene._spriteset._rsFloatLayer._map.get(-1).bitmap;
+    $gameSwitches.setValue(10, true);
+  });
+  ok(await until(() => {
+    const sprite = SceneManager._scene._spriteset._rsFloatLayer._map.get(-1);
+    return sprite && sprite._sig === 'text新标记' && sprite.bitmap !== window.previousMarkBitmap;
+  }), '事件换页后重新绘制头顶文字标记');
   await page.evaluate(() => $gameMap._interpreter.setup($dataCommonEvents[2].list, 0));
   ok(await until(() => $gameMap.mapId() === 2 && !$gamePlayer.isTransferring()), '场景里传送到地图 2');
   const s1 = await state();

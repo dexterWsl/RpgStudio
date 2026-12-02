@@ -4,6 +4,8 @@
 //   ctx 由 handler.js 组装：project / tools / where / hint / views（各模块互相用的视图）/ actions（全部 POST 动作）
 const { need, int, clone, UserError } = require('../lib/util.js');
 const Maps = require('../core/maps.js');
+const Games = require('../core/games.js');
+const Layouts = require('../core/map-layouts.js');
 const Effects = require('../core/map-effects.js');
 const Enemies = require('../core/map-enemies.js');
 const marks = require('../core/marks.js');
@@ -34,7 +36,7 @@ module.exports = function (ctx) {
     return {
       id, name: info.name || '', displayName: m.displayName || '', width: m.width, height: m.height,
       tileset: project.label('tileset', m.tilesetId), parallax: m.parallaxName || '', note,
-      weather: Effects.readWeather(m.note),
+      weather: Effects.readWeather(m.note), lightRadius: m.rpgStudioLightRadius || 0,
       bgm: (m.autoplayBgm && m.bgm && m.bgm.name) || '',
       props: { name: info.name || '', displayName: m.displayName || '', width: m.width, height: m.height, tilesetId: m.tilesetId, autoplayBgm: !!m.autoplayBgm, bgmName: (m.bgm && m.bgm.name) || '', bgsName: (m.autoplayBgs && m.bgs && m.bgs.name) || '', parallaxName: m.parallaxName || '', note, parentId: info.parentId || 0 },
       children: project.mapList().filter(x => x.parentId === id).length,
@@ -106,6 +108,7 @@ module.exports = function (ctx) {
       map: (T, q) => mapView(T, int(q('id'), '地图编号不对')),
       maptiles: (T, q) => mapTiles(int(q('id'), '地图编号不对')),
       tilesets: () => ({ tilesets: tilesetList() }),
+      'map/layouts': () => ({ layouts: Layouts.listLayouts() }),
     },
     post: {
     // 图块、区域和高低层共用一次保存；摘要用于防止覆盖别处的修改。
@@ -145,7 +148,13 @@ module.exports = function (ctx) {
         const previous = Effects.readWeather(m.note);
         const unchanged = sameWeather(previous, weather);
         need(unchanged || sameWeather(previous, b.previous), '这张地图的天气已在别处修改，刷新后再改');
-        if (weather.type !== 'inherit') ensureEffects();
+        if (b.lightRadius != null) {
+          need(Number.isInteger(b.lightRadius) && b.lightRadius >= 0 && b.lightRadius <= 16, '照明半径为 0～16 格');
+          need((m.rpgStudioLightRadius || 0) === b.previousRadius || (m.rpgStudioLightRadius || 0) === b.lightRadius, '地图照明已修改，请刷新');
+          if (b.lightRadius) m.rpgStudioLightRadius = b.lightRadius;
+          else delete m.rpgStudioLightRadius;
+        }
+        if (weather.type !== 'inherit' || b.lightRadius) ensureEffects();
         if (!unchanged) m.note = Effects.writeWeather(m.note, weather);
       });
       return { weather };
@@ -162,9 +171,11 @@ module.exports = function (ctx) {
       need(Maps.sizeOk(width, height), `调整后宽度和高度都要在 1～${Maps.MAX_SIZE} 格之间`);
       if (![left, right, top, bottom].some(Boolean)) return { width, height };
       const moves = resizePoints(T, id, map, { width, height, dx: left, dy: top });
-      T.store.edit([mf, ...moves.map(p => p.file)], docs => {
+      const hasGames = Games.games(project.sys()).some(game => game.mapId === id);
+      T.store.edit([mf, ...moves.map(p => p.file), ...(hasGames ? ['System.json'] : [])], docs => {
         const current = docs[mf];
         need(current && validHash(current), '地图已在别处修改，刷新后再调整');
+        if (hasGames) docs['System.json'].rpgStudioGames = Games.resizedGames(docs['System.json'], id, { width, height, dx: left, dy: top });
         for (const move of moves) {
           const pos = move.get(docs[move.file]);
           need(pos?.[move.xKey] === move.x && pos?.[move.yKey] === move.y, '相关事件的位置已在别处修改，刷新后再调整');
@@ -206,10 +217,51 @@ module.exports = function (ctx) {
       }, { create: [mf], styleOf: anyMapFile() });
       return { id };
     },
+    'map/layout'(T, b) {
+      let built;
+      try { built = Layouts.buildLayout(String(b.kind || '')); }
+      catch (error) { throw new UserError(error.message); }
+      const name = String(b.name || '').trim().slice(0, 40) || built.name;
+      const parentId = int(b.parentId || 0, '上级地图不对');
+      const infos0 = project.read('MapInfos.json') || [];
+      need(parentId === 0 || infos0[parentId], '上级地图不存在');
+      const imported = Layouts.ensurePlaySheet(project);
+      let id = infos0.findIndex((x, i) => i > 0 && !x && !project.exists(project.mapFile(i)));
+      if (id < 0) id = Math.max(1, infos0.length);
+      need(id <= 999, '地图最多 999 张');
+      const mf = project.mapFile(id);
+      let tilesetId = 0;
+      T.store.edit(['Tilesets.json', 'MapInfos.json', mf], docs => {
+        const sets = docs['Tilesets.json'];
+        let tileset = sets.find(item => item && (item.tilesetNames || [])[5] === Layouts.SHEET);
+        if (!tileset) {
+          let sid = sets.findIndex((item, i) => i > 0 && !item);
+          if (sid < 0) { sid = sets.length; sets.push(null); }
+          need(sid <= 999, '图块集最多 999 个');
+          const flags = new Array(8192).fill(0);
+          flags[0] = 0x10;
+          flags[Layouts.tiles.wall] = 0x0f;
+          const names = ['', '', '', '', '', Layouts.SHEET, '', '', ''];
+          tileset = { id: sid, flags, mode: 1, name: '玩法图块', note: '地图模板用的基础图块。可以换成自己的图，格子位置不要变。', tilesetNames: names };
+          sets[sid] = tileset;
+        }
+        tilesetId = tileset.id;
+        const infos = docs['MapInfos.json'];
+        while (infos.length <= id) infos.push(null);
+        const order = Math.max(0, ...infos.filter(Boolean).map(x => Number(x.order) || 0)) + 1;
+        infos[id] = { id, expanded: false, name, order, parentId, scrollX: 0, scrollY: 0 };
+        const map = Maps.newMap({ width: built.width, height: built.height, tilesetId, displayName: name });
+        map.data = built.data;
+        map.note = built.note;
+        docs[mf] = map;
+      }, { create: [mf], styleOf: anyMapFile() });
+      return { id, tilesetId, imported };
+    },
     'map/update'(T, b) {
       const id = int(b.map, '地图编号不对');
       const mf = project.mapFile(id);
-      T.store.edit(['MapInfos.json', mf], docs => {
+      const hasGames = Games.games(project.sys()).some(game => game.mapId === id);
+      T.store.edit(['MapInfos.json', mf, ...(hasGames ? ['System.json'] : [])], docs => {
         const m = docs[mf], info = (docs['MapInfos.json'] || [])[id];
         need(m && info, '地图 ' + id + ' 不存在');
         if (b.name != null) { const n = String(b.name).trim().slice(0, 40); need(n, '名字不能为空'); info.name = n; }
@@ -226,6 +278,7 @@ module.exports = function (ctx) {
           const w2 = int(b.width != null ? b.width : m.width, '宽度不对'), h2 = int(b.height != null ? b.height : m.height, '高度不对');
           need(Maps.sizeOk(w2, h2), `大小要在 1~${Maps.MAX_SIZE} 之间`);
           if (w2 !== m.width || h2 !== m.height) {
+            if (hasGames) docs['System.json'].rpgStudioGames = Games.resizedGames(docs['System.json'], id, { width: w2, height: h2, dx: 0, dy: 0 });
             const out = (m.events || []).filter(e => e && (e.x >= w2 || e.y >= h2));
             need(!out.length, '改小以后这些事件会在地图外面，先把它们挪进来：' + out.slice(0, 6).map(e => `事件 ${e.id}「${e.name}」(${e.x}, ${e.y})`).join('、'));
             const terrain = Effects.readTerrain(m.note, m.width, m.height, w2, h2);

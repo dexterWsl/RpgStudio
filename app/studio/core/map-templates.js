@@ -1,7 +1,7 @@
 'use strict';
 const { blankPage, END, int, need } = require('../lib/util.js');
 
-const templates = { chest: '宝箱', pickup: '拾取物', door: '钥匙门', inn: '旅馆', save: '存档点', shop: '商店' };
+const templates = { chest: '宝箱', pickup: '拾取物', door: '钥匙门', passage: '隐藏通道', inn: '旅馆', save: '存档点', shop: '商店' };
 const defaultModes = Object.fromEntries(Object.keys(templates).map(kind => [kind, ['chest', 'pickup'].includes(kind) ? 'once' : 'repeat']));
 const cmd = (code, ...parameters) => ({ code, indent: 0, parameters });
 const nested = list => list.map(c => ({ ...c, indent: c.indent + 1 }));
@@ -17,6 +17,17 @@ function makeTemplate(T, kind, b, project, checkImage) {
   const markUsed = mode === 'once' ? [cmd(123, 'A', 0)] : [];
   const name = String(b.name || '').trim().slice(0, 40) || label;
   const pages = [page];
+  if (kind === 'passage') {
+    const gate = int(b.gate);
+    need(project.has('switch', gate) && gate > 0, '请选择开启通道的开关');
+    page.priorityType = 1;
+    const open = blankPage();
+    open.conditions.switch1Valid = true;
+    open.conditions.switch1Id = gate;
+    open.priorityType = 0;
+    open.through = true;
+    return { name, note: 'rpgStudio · 隐藏通道', pages: [page, open] };
+  }
   if (kind === 'chest' || kind === 'pickup') {
     const item = int(b.item, '请选择物品'), count = int(b.count, '数量要填整数');
     need(project.has('item', item) && count >= 1 && count <= 999999, '请选择存在的物品，数量为 1～999999');

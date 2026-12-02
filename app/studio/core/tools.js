@@ -64,6 +64,11 @@ function eventLists(files, read) {
   const lists = [];
   for (const f of files) {
     const d = read(f);
+    if (f === 'System.json') for (const game of d?.rpgStudioGames || []) {
+      for (const [cell,tile] of Object.entries(game.tiles || {})) {
+        lists.push({ scope:'game:'+game.id+':'+cell, list:tile.list });
+      }
+    }
     if (/^Map\d+\.json$/.test(f) && d) for (const e of d.events || []) for (const pg of (e && e.pages) || []) {
       lists.push({ scope: f.slice(0, -5) + ':' + e.id, list: pg.list, conditions: pg.conditions });
     }

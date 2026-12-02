@@ -96,7 +96,7 @@ const step = T.player.timeline(ch).steps.find(s => s.t === 'choice');
 ok(step && step.options.join() === '甲,乙,丙' && step.conds && step.conds[0].lock && step.conds[1].hide && !step.conds[2], '预览：选项去掉标记、带上条件');
 ok(stage.wants(ch) && !stage.wants(merge([END()], '：一句')), '有选项条件的要装演出插件');
 // 编辑框：选项开头那一行
-ok(/■ 选项（3 个）：甲〔有条件〕 \/ 乙〔有条件〕 \/ 丙/.test(T.merger.analyzeList(ch, { baseIndent: 0 }).text), '编辑框「■ 选项」行标出有条件的');
+ok(/#选项 甲〔有条件〕 \| 乙〔有条件〕 \| 丙/.test(T.merger.analyzeList(ch, { baseIndent: 0 }).text), '编辑框选项开头写成「#选项」，并标出有条件的');
 
 // ---------- 4. 演出插件 ----------
 const src = stage.pluginSource();

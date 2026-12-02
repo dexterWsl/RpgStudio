@@ -8,13 +8,15 @@ async function viewSearch(main, q) {
   if ($('#q').value.trim() !== q) $('#q').value = q;
   main.innerHTML = '<div class="loading">正在搜索…</div>';
   const r = await api('search?q=' + enc(q));
-  const TYPE = { line: '台词', choice: '选项', 'event-name': '事件名', 'ce-name': '公共事件', 'map-name': '地图', switch: '开关', var: '变量', comment: '注释', script: '脚本', plugin: '插件' };
+  if(route().name!=='search' || route().a!==q)return;
+  const TYPE = { 'game-entry':'玩法入口', line: '台词', choice: '选项', 'event-name': '事件名', 'ce-name': '公共事件', 'map-name': '地图', switch: '开关', var: '变量', comment: '注释', script: '脚本', plugin: '插件' };
   const mark = s => esc(s).split(esc(q)).join(`<mark style="background:#3b3216;color:#ffe3a3;border-radius:3px">${esc(q)}</mark>`);
   main.innerHTML = `<div class="page">
     <div class="titlebar"><h1>搜索「${esc(q)}」</h1><span class="dim">${r.hits.length >= 300 ? '只显示前 300 条' : r.hits.length + ' 条'}</span></div>
     <div class="card rows">${r.hits.map(h => {
       const href = h.type === 'switch' ? `#/names/switch/${h.id}` : h.type === 'var' ? `#/names/var/${h.id}` : hrefOf(h.at);
-      const where = h.type === 'switch' || h.type === 'var' ? `${TYPE[h.type]} ${h.id}` : h.where;
+      const where = h.type === 'switch' || h.type === 'var' ? `${TYPE[h.type]} ${h.id}` : h.where
+        + (h.x != null ? ` · 入口 (${h.x}, ${h.y})` : '') + (h.via ? ' · 通过「'+h.via+'」调用' : '');
       return `<a class="rowlink" href="${href}"><span>${h.speaker ? `<b style="color:var(--c-say);font-weight:600">${esc(h.speaker)}</b>：` : ''}${mark(h.text)}</span><span class="r">${TYPE[h.type] || h.type}</span><span class="sub">${esc(where)}${h.line != null ? ` · 第 ${h.line + 1} 条` : ''}</span></a>`;
     }).join('') || '<div class="empty" style="border:0">没找到</div>'}</div></div>`;
 }

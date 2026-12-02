@@ -24,8 +24,10 @@
 //   #清图 图片2    按顺序关：关掉第 2 个「#图」显示的那张（从编辑框顶上往下数 #图）；也可以写 #清图2、#关闭图片2
 //   #清图 图片名   按名字关正在显示的那张
 //   #原样 ……      编辑框表达不了的指令（例如「变量 = 游戏数据」）：可以删、可以挪，不能改内容
+//   #选项 去 | 不去  原来的「显示选项」开头：列出有哪些选项。改选项的字要改下面的「■ 选了「…」」；这一行删掉也能保存
 //   ■ 选了「……」  选项的一个分支：改字 = 改选项；照着写一行 = 加一个选项；删掉这一行和它下面的内容 = 删掉这个选项
-//   ■ ……          其它原来的结构（条件、插件、音效、调用公共事件、选项的开头和结尾……）：不能改、删、挪
+//   整段选项（#选项、每个 ■ 选了、■ 选项结束）一起删掉 = 删掉这个选项
+//   ■ ……          其它原来的结构（条件、插件、音效、调用公共事件、选项的结尾……）：不能改、删、挪
 //   │             行首的竖线表示在选项/条件里面（只是显示，写不写都行）
 //
 // 整页编辑（analyzeList / mergeList）：■ 结构行把一页切成若干「区域」，每个区域里的台词/图片
@@ -44,7 +46,7 @@ const gameplayCodes = new Set(basicCodes);
 const immunityAt = (list, i) => isImmunityCommand(list[i]) && list[i + 1]?.code !== 655;
 const shopAt = (list, i) => !!readShop(list[i]) && list[i + 1]?.code !== 655;
 const shopCommand = command => command?.code === 302 || !!readShop(command);
-const isMultiPlugin = c => isStageCmd(c) || isQuestCommand(c);
+const isMultiPlugin = c => !!require('./games').read(c) || isStageCmd(c) || isQuestCommand(c);
 const { isMarked: isSceneList } = require('./scenes.js');
 const stageAt = (list, i) => {
   const c = list[i];
@@ -67,14 +69,16 @@ const oneLine = s => String(s == null ? '' : s).replace(/\s*[\r\n]+\s*/g, ' ').s
 const CONT = new Set([405, 408, 505, 605, 655, 657]);
 // 选项的每一个分支：「■ 选了「选项的字」」，字可以改；照着写一行 = 加一个选项，删掉 = 删掉这个选项
 const choiceLine = label => ANCHOR + ' 选了「' + String(label ?? '') + '」';
-// 「■ 选项（3 个）：A / B / C」：只是列出有哪些选项，方便一眼看全（改字在下面的「■ 选了」行）
+// 「#选项 A | B」：列出有哪些选项，和手写的选项是同一套写法（改字在下面的「■ 选了」行）
 //   带条件的选项（<<[…]>> / (([…]))）这里只写字，后面标一个〔有条件〕；条件本身在「■ 选了」行里
+//   以前写过的「■ 选项（N 个）：A / B」也认，免得编辑框里还留着旧行时存不了
 const choiceHead = labels => {
   const show = l => { const c = choicecond.split(l); const t = c.text.trim(); return (t || '（空）') + (c.disable || c.hide ? '〔有条件〕' : ''); };
-  const s = (labels || []).map(show).join(' / ').replace(/\s*[\r\n]+\s*/g, ' ');
-  return ANCHOR + ` 选项（${(labels || []).length} 个）：` + (s.length > 160 ? s.slice(0, 160) + '…' : s);
+  const s = (labels || []).map(show).join(' | ').replace(/\s*[\r\n]+\s*/g, ' ');
+  const body = s.length > 160 ? s.slice(0, 160) + '…' : s;
+  return '#选项' + (body ? ' ' + body : '');
 };
-const HEAD_RE = /^■ 选项(?:$|（|：)/;
+const HEAD_RE = /^(?:■\s*选项(?:$|（|：)|[#＃]\s*选项(?:$|[\s:：]))/;
 const CHOICE_RE = /^■\s*选了「([^\n]*)」$/;
 const MAX_CHOICES = 6;   // RPG Maker 的「显示选项」最多 6 个
 
@@ -157,7 +161,7 @@ const RE_IF_HEAD = /^[#＃]\s*(?:如果|条件)[\s:：]*(.+)$/;
 const RE_IF_END = /^[#＃]\s*(?:结束|条件结束|结束条件|endif)\s*$/i;
 
 // 编辑框文字 → 片段（只看结构，不解析内容）
-function segmentText(text) {
+function segmentText(text, gameCondition = () => false) {
   const segs = [];
   let cur = null;
   let flow = null;        // 正在收集的 #如果 块：整块当成一个片段
@@ -174,10 +178,10 @@ function segmentText(text) {
     if (flow) {
       flow.text += '\n' + t;
       if (RE_IF_END.test(t)) { if (--flow.depth === 0) flow = null; }
-      else if (RE_IF_HEAD.test(t)) flow.depth += 1;
+      else if ((RE_IF_HEAD.test(t) || gameCondition(t))) flow.depth += 1;
       continue;
     }
-    if (!RE_IF_END.test(t) && RE_IF_HEAD.test(t)) { segs.push(cur = flow = { kind: 'flow', text: t, depth: 1 }); continue; }
+    if (!RE_IF_END.test(t) && (RE_IF_HEAD.test(t) || gameCondition(t))) { segs.push(cur = flow = { kind: 'flow', text: t, depth: 1 }); continue; }
     if (/^[＋+]/.test(t)) {
       const content = line.replace(/^\s*[＋+]/, '');
       if (cur && cur.kind === 'say') { cur.lines.push(content); cur.text += '\n＋' + content; continue; }
@@ -217,6 +221,10 @@ function parseNarration(line) {
 const escRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 function createMerger(ctx) {
+  const gameCondition = line => {
+    if (!/^#游戏\s+.+\s+通关$/.test(line)) return false;
+    try { return ctx.parseScript(line+'\n#结束')[0]?.type === 'if'; } catch { return false; }
+  };
   const P = ctx.pics || GENERIC_PICS;
   const { isClearAll, editableAt, picApply, blockRange, nextPicId } = P;
   const nameBox = ctx.nameBox !== false;   // MV 没有名字框：「名字：」只能留在台词里
@@ -338,7 +346,7 @@ function createMerger(ctx) {
         segs.push({ kind: 'say', head, speakerRaw, speaker, lines, raw, text });
         continue;
       }
-      if (gameplayCodes.has(c.code) || immunityAt(list, i) || shopAt(list, i) || isMultiPlugin(c) || (ctx.isPluginCmd && ctx.isPluginCmd(c))) {
+      if ((c.code === 122 && c.parameters[3] === 3 && c.parameters[4] === 5) || gameplayCodes.has(c.code) || immunityAt(list, i) || shopAt(list, i) || isMultiPlugin(c) || (ctx.isPluginCmd && ctx.isPluginCmd(c))) {
         // 插件指令 + 续行算一行；再解析回去必须一模一样（续行也算），否则写成 #原样
         const raw = [c];
         let k = i + 1;
@@ -376,7 +384,7 @@ function createMerger(ctx) {
     if (segments.some(s => s.text == null)) return { editable: false, range, segments, text: '', display, reason: '有编辑框表达不了的台词（空的首行或换行）' };
     const text = segments.map(s => s.text).join('\n');
     // 自检：这份文字再切回片段，必须和原片段一一对应，否则不开放整段编辑
-    const back = segmentText(text);
+    const back = segmentText(text, gameCondition);
     if (back.length !== segments.length || back.some((b, k) => b.text !== segments[k].text)) {
       return { editable: false, range, segments, text: '', display, reason: '有台词以 # 或 ＋ 开头，和编辑框写法冲突' };
     }
@@ -406,7 +414,7 @@ function createMerger(ctx) {
     if (an.range && !an.editable) throw new Error('这段不能整段改：' + (an.reason || '结构复杂'));
     const ind = opts.indent || 0;
     const A = an.segments || [];
-    const B = segmentText(text);
+    const B = segmentText(text, gameCondition);
     const origBlock = an.range ? list.slice(an.range.first, an.range.last + 1) : [];
 
     // 1) 对齐：没改的片段
@@ -657,14 +665,24 @@ function createMerger(ctx) {
     const al = opts.analysis || analyzeList(list, opts);
     const nameMap = tokensOf(list.filter(c => c.code === 401).map(c => c.parameters[0]));
     if (!al.editable) throw new Error('这段不能整段改：' + (al.reason || '结构复杂'));
-    // ---- 切文字：内容段 + ■ 行 ----
+    // ---- 切文字：内容段 + 结构行 ----
+    // 「#选项 A | B」后面紧跟「■ 选了」时，是原来那组选项的开头（和 ■ 行一样要对上）。
+    // 后面紧跟「#1」的是新写的一组选项，留在内容里，照 #选项 生成。
     const parts = [[]], T = [];
-    // 条件行现在写成「#如果 …」「#否则」「#结束」，和 ■ 行一样是结构行（要对得上原来的那一条）
-    const expectLine = al.anchors.map(a => a.line);
-    let anSeen = 0;
-    String(text || '').replace(/\r/g, '').split('\n').forEach((raw, n) => {
+    const rawLines = String(text || '').replace(/\r/g, '').split('\n');
+    const isStructHead = i => {
+      const t = stripBar(rawLines[i]).trim();
+      if (!/^[#＃]\s*选项(?:$|[\s:：])/.test(t)) return false;
+      for (let j = i + 1; j < rawLines.length; j++) {
+        const n = stripBar(rawLines[j]).trim();
+        if (!n) continue;
+        return /^■\s*选了「/.test(n) || n === '■ 按取消时' || n === '■ 选项结束';
+      }
+      return false;
+    };
+    rawLines.forEach((raw, n) => {
       const s = stripBar(raw), t = s.trim();
-      if (t.startsWith(ANCHOR)) {
+      if (t.startsWith(ANCHOR) || isStructHead(n)) {
         const m = CHOICE_RE.exec(t);
         if (!m && /^■\s*选了/.test(t)) throw new Error(`第 ${n + 1} 行「${t}」：选项要写成「■ 选了「选项的字」」`);
         T.push({ line: t, n: n + 1, label: m ? m[1] : null });
@@ -736,7 +754,9 @@ function createMerger(ctx) {
         while (pos < T.length) {
           const t = T[pos];
           if (HEAD_RE.test(t.line)) { pos++; items.push(block(t)); continue; }
-          if (isBranch(t)) { if (inBlock) return items; throw new Error(`第 ${t.n} 行「${t.line}」：这一行要放在「■ 选项」和「■ 选项结束」之间，不能放进条件、循环里面`); }
+          // 删掉了开头的「#选项」：下面的「■ 选了」仍是这一组选项
+          if (!inBlock && t.label != null) { items.push(block({ line: '#选项', n: t.n, label: null })); continue; }
+          if (isBranch(t)) { if (inBlock) return items; throw new Error(`第 ${t.n} 行「${t.line}」：这一行要放在「#选项」和「■ 选项结束」之间，不能放进条件、循环里面`); }
           items.push({ fixed: t }); pos++;
         }
         return items;
@@ -744,7 +764,7 @@ function createMerger(ctx) {
       const block = head => {
         const node = { head, branches: [], cancel: null, end: null };
         const pre = seq(true);
-        if (pre.length) { const t = pre[0].fixed || pre[0].head; throw new Error(`第 ${t.n} 行「${t.line}」：「■ 选项」下面要先是一个「■ 选了「…」」。删选项时，把它下面套着的 ■ 行也一起删掉`); }
+        if (pre.length) { const t = pre[0].fixed || pre[0].head; throw new Error(`第 ${t.n} 行「${t.line}」：「#选项」下面要先是一个「■ 选了「…」」。删选项时，把它下面套着的 ■ 行也一起删掉`); }
         while (pos < T.length) {
           const t = T[pos++];
           if (t.label != null) {
@@ -755,7 +775,7 @@ function createMerger(ctx) {
             node.cancel = { t, items: seq(true) };
           } else { node.end = t; return node; }
         }
-        throw new Error(`第 ${head.n} 行的「■ 选项」少了对应的「■ 选项结束」`);
+        throw new Error(`第 ${head.n} 行的「#选项」少了对应的「■ 选项结束」`);
       };
       return seq(false);
     };
@@ -797,10 +817,10 @@ function createMerger(ctx) {
       }
     };
     const alignBlock = (eb, tbk, m, tb, dr) => {
-      // 「■ 选项（N 个）：…」只是列表：原样、按下面的「■ 选了」重新列的、或者只写「■ 选项」都行；在这一行里改字不算数，要说清楚
+      // 「#选项 A | B」只是列表（以前的「■ 选项（N 个）」也认）。字以下面的「■ 选了」为准，这一行改了、删了都不影响保存
       const h = tbk.head.line;
-      if (h !== eb.head.line.trim() && h !== '■ 选项' && h !== choiceHead(tbk.branches.map(x => x.t.label)).trim()) {
-        throw new Error(`第 ${tbk.head.n} 行「${h}」：「■ 选项」这一行只是列出有哪些选项，在这里改字不算数；要改哪个选项，就改下面对应的「■ 选了「…」」那一行（这一行可以不动）`);
+      if (!HEAD_RE.test(h)) {
+        throw new Error(`第 ${tbk.head.n} 行「${h}」：选项开头要写成「#选项 去 | 不去」`);
       }
       m.set(tbk.head, eb.head); m.set(tbk.end, eb.end);
       if (!!eb.cancel !== !!tbk.cancel) throw new Error(eb.cancel ? `「■ 按取消时」不能删除（第 ${tbk.end.n} 行前面）` : `第 ${tbk.cancel.t.n} 行「■ 按取消时」：不能新加`);
@@ -884,24 +904,32 @@ function createMerger(ctx) {
     const out = [];
     const open = new Map();   // 改过的选项 → 现在有没有没收尾的分支
     let ctxInd = al.base, afterHead = false;
+    const opened = new Set();   // 已经写出「显示选项」那条的选项（开头那一行删掉时，在第一个分支前补上）
     const emitPart = k => {
       const t = parts[k].join('\n'), r = runOf[k];
       const pic = al.single ? undefined : picState(out);
       if (r) out.push(...merge(list.slice(r.run.start, r.run.end + 1), t, { analysis: r.an, indent: r.run.indent, pic, nameMap, scene }).list);
       else if (t.trim()) {
-        if (afterHead) throw new Error('「■ 选项」下面不能直接写内容，要写在某个「■ 选了「…」」下面');
+        if (afterHead) throw new Error('「#选项」下面不能直接写内容，要写在某个「■ 选了「…」」下面');
         out.push(...merge([], t, { indent: ctxInd, pic, nameMap, scene }).list);
       }
     };
     emitPart(0);
+    const ensureHead = b => {
+      if (!b || opened.has(b)) return;
+      const he = b.e, pl = plan.get(b);
+      out.push(...list.slice(he.start, he.head), pl ? { ...list[he.head], parameters: pl.params } : list[he.head], ...list.slice(he.head + 1, he.end + 1));
+      opened.add(b);
+      open.set(b, false);
+    };
     T.forEach((t, k) => {
       const e = matchE.get(t) || null;
       const b = e ? blockOf.get(e) : tBlock.get(t);
       const pl = b ? plan.get(b) : null;
       afterHead = false;
+      if (!(e && e.code === 102)) ensureHead(b);
       if (e && e.code === 102 && b) {
-        out.push(...list.slice(e.start, e.head), pl ? { ...list[e.head], parameters: pl.params } : list[e.head], ...list.slice(e.head + 1, e.end + 1));
-        open.set(b, false);
+        ensureHead(b);
         afterHead = true; ctxInd = e.indent;
       } else if (b && pl) {
         // 改过的选项：分支 / 按取消时 / 选项结束；前一个分支没收尾就补一个结束标记
@@ -982,19 +1010,78 @@ function createMerger(ctx) {
     return { list: next, text: kept.join('\n'), removed: dels.length };
   }
 
-  // 整页合并：先按原逻辑来。只有「编辑框里把整个条件块删掉了」这一种情况，才按「拆掉这个条件」重新合并一次；
+  // 文字里整段选项都没了（#选项、每个 ■ 选了、■ 选项结束）= 删掉这个选项，里面写的内容留在原处。
+  function dropChoices(list, text, opts = {}) {
+    const al = analyzeList(list, opts);
+    if (!al.editable) return null;
+    const E = al.anchors;
+    const groups = [];
+    const st = [];
+    for (const e of E) {
+      if (e.code === 102) { const g = { members: [e] }; groups.push(g); st.push(g); }
+      else if ((e.code === 402 || e.code === 403 || e.code === 404) && st.length && st[st.length - 1].members[0].indent === e.indent) {
+        st[st.length - 1].members.push(e);
+        if (e.code === 404) st.pop();
+      }
+    }
+    const raw = String(text || '').replace(/\r/g, '').split('\n');
+    const seen = [];
+    raw.forEach((rawLine, n) => {
+      const full = rawLine.replace(/\s+$/, '');
+      const t = stripBar(full).trim();
+      if (!t) return;
+      let keep = t.startsWith(ANCHOR);
+      if (!keep && /^[#＃]\s*选项(?:$|[\s:：])/.test(t)) {
+        for (let j = n + 1; j < raw.length; j++) {
+          const next = stripBar(raw[j]).trim();
+          if (!next) continue;
+          keep = /^■\s*选了「/.test(next) || next === '■ 按取消时' || next === '■ 选项结束';
+          break;
+        }
+      }
+      if (keep) seen.push(full);
+    });
+    const shown = a => BAR.repeat(Math.max(0, (a.indent || 0) - al.base)) + a.line.trim();
+    const hit = new Set(lcs(E.map(a => ({ text: shown(a) })), seen.map(t => ({ text: t }))).map(([i]) => i));
+    const ranges = [];
+    for (const g of groups) {
+      const end = g.members[g.members.length - 1];
+      if (end.code !== 404) continue;
+      const idxs = g.members.map(m => E.indexOf(m));
+      if (idxs.some(i => hit.has(i))) continue;
+      ranges.push([g.members[0].head, end.end]);
+    }
+    if (!ranges.length) return null;
+    ranges.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
+    const kept = [];
+    for (const r of ranges) if (!kept.some(k => r[0] >= k[0] && r[1] <= k[1])) kept.push(r);
+    const next = list.map(c => ({ ...c }));
+    for (const [s, e] of kept.sort((a, b) => b[0] - a[0])) next.splice(s, e - s + 1);
+    return { list: next, text, removed: kept.length };
+  }
+
+  // 整页合并：先按原逻辑来。编辑框里把整个条件块、或整段选项删掉时，先按这个意思改指令，再合并一次。
   // 缺的是别的结构行、或者文字别处有错，照旧报错。
   function mergeList(list, text, opts = {}) {
     try { return _mergeList(list, text, opts); }
     catch (e) {
-      let fixed = null;
-      try { fixed = dropConditions(list, text, opts); } catch { fixed = null; }
-      if (!fixed) throw e;
+      let curL = list, curT = text, droppedConditions = 0, droppedChoices = 0;
+      for (const fn of [dropConditions, dropChoices]) {
+        let fixed = null;
+        try { fixed = fn(curL, curT, { ...opts, analysis: undefined }); } catch { fixed = null; }
+        if (!fixed) continue;
+        curL = fixed.list;
+        curT = fixed.text;
+        if (fn === dropConditions) droppedConditions += fixed.removed || 0;
+        else droppedChoices += fixed.removed || 0;
+      }
+      if (!droppedConditions && !droppedChoices) throw e;
       let r;
-      try { r = _mergeList(fixed.list, fixed.text, { ...opts, analysis: undefined }); } catch { throw e; }
-      // 拆条件本身就是改动，要和最原来的指令比，不能拿拆完的那份当基准
+      try { r = _mergeList(curL, curT, { ...opts, analysis: undefined }); } catch { throw e; }
+      // 拆掉本身就是改动，要和最原来的指令比，不能拿拆完的那份当基准
       r.unchanged = sameCmds(r.list, list);
-      r.droppedConditions = fixed.removed;
+      if (droppedConditions) r.droppedConditions = droppedConditions;
+      if (droppedChoices) r.droppedChoices = droppedChoices;
       return r;
     }
   }

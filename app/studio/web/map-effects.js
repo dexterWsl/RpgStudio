@@ -58,6 +58,34 @@
 
   // 游戏运行时按当前地图数据查询，避免把高低层复制进存档。
   function install() {
+    if (typeof Spriteset_Map !== 'undefined') {
+      const destroy = Spriteset_Map.prototype.destroy;
+      Spriteset_Map.prototype.destroy = function(options) {
+        const bitmap = this._studioShade?.bitmap;
+        destroy.call(this, options);
+        bitmap?.destroy?.();
+      };
+      const update = Spriteset_Map.prototype.update;
+      Spriteset_Map.prototype.update = function() {
+        update.call(this);
+        const radius = ($dataMap?.rpgStudioLightRadius || 0) * $gameMap.tileWidth();
+        if (!radius) { if (this._studioShade) this._studioShade.visible = false; return; }
+        const w = Graphics.width, h = Graphics.height;
+        if (!this._studioShade) {
+          this._studioShade = new Sprite(new Bitmap(w*2,h*2));
+          this._baseSprite.addChild(this._studioShade);
+        }
+        const shade = this._studioShade, bitmap = shade.bitmap;
+        if (shade._radius !== radius) {
+          const ctx = bitmap.context, g = ctx.createRadialGradient(w,h,radius*.6,w,h,radius);
+          g.addColorStop(0,'rgba(0,0,0,0)'); g.addColorStop(1,'rgba(0,0,0,0.97)');
+          bitmap.clear(); ctx.fillStyle=g; ctx.fillRect(0,0,bitmap.width,bitmap.height);
+          if (bitmap._baseTexture) bitmap._baseTexture.update(); else bitmap._setDirty();
+          shade._radius=radius;
+        }
+        shade.visible=true; shade.x=$gamePlayer.screenX()-w; shade.y=$gamePlayer.screenY()-h-$gameMap.tileHeight()/2;
+      };
+    }
     const terrainByMap = new WeakMap();
     function mapEdgePassable(x, y, d) {
       if (!$dataMap) return true;

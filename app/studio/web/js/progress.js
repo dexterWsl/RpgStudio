@@ -506,19 +506,7 @@ async function showWorkspaceEvent(evId, page) {
   $('#pwClose').onclick = () => { PW.sel = null; if (ME && ME.embed) { ME.embed.selected = null; layoutEvents(); } drawSide(); };
   bindBack(side);
   $$('[data-ppg]', side).forEach(b => b.onclick = () => { PW.sel.page = Number(b.dataset.ppg); showWorkspaceEvent(evId, PW.sel.page); });
-  // 这一页只是播一个场景（放到地图上的）：直接显示场景的台词，在这里就能改
-  const calls = pg.outline.filter(o => o.code === 117), rest = pg.outline.filter(o => ![117, 123, 0, 108].includes(o.code));
-  const sid = calls.length === 1 && !rest.length ? Number((/公共事件 (\d+)/.exec(calls[0].text || '') || [])[1]) : 0;
-  if (sid) {
-    try {
-      const c = await api('ce?id=' + sid);
-      if (c.isScene && $('#pwBody')) {
-        $('#pwBody').insertAdjacentHTML('beforebegin', `<div class="pw-scene"><span class="tag acc">场景</span><b>${esc(c.name)}</b><span class="faint">这一页播这个场景，改台词就是改场景本身</span><a class="small" href="#/ce/${sid}">场景页</a></div>`);
-        pageBody($('#pwBody'), c, { type: 'ce', ce: sid });
-        return;
-      }
-    } catch { }
-  }
+  // 这一页自己的指令。调用场景写成 #场景，和场景里的台词分开：改这里不会改场景。
   pageBody($('#pwBody'), pg, at);
 }
 // 这一天不在地图上的剧情：公共事件里「如果 天数 = 3」这种按天派发的分支
