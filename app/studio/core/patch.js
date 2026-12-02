@@ -7,6 +7,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const os = require('os');
 const { UserError } = require('../lib/util.js');
 const { listZip, extractEntry } = require('./zip.js');
 const mapEffects = require('./map-effects.js');
@@ -466,52 +467,85 @@ function classifyArchive(zipFile) {
 }
 
 async function readZipJson(zipFile, entry) {
-  const tmp = path.join(path.dirname(zipFile), 'patch-read-' + process.pid + '.json');
-  await extractEntry(zipFile, entry, tmp);
-  try { return JSON.parse(fs.readFileSync(tmp, 'utf8').replace(/^\uFEFF/, '')); }
-  finally { fs.rmSync(tmp, { force: true }); }
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-patch-read-'));
+  const tmp = path.join(dir, 'patch.json');
+  try {
+    await extractEntry(zipFile, entry, tmp);
+    return JSON.parse(fs.readFileSync(tmp, 'utf8').replace(/^\uFEFF/, ''));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 
-async function applyArchive(baselineDir, gameDir, zipFile) {
+async function applyArchive(baselineDir, gameDir, zipFile, options = {}) {
   const entries = listZip(zipFile).filter(e => !e.dir && !SKIP.test(normRel(e.name)));
   const byName = new Map(entries.map(e => [normRel(e.name), e]));
-  const applied = [];
-  if (byName.has('patch.json')) {
-    const patch = await readZipJson(zipFile, byName.get('patch.json'));
-    for (const file of patch.files || []) {
-      const rel = normRel(file.path);
-      const dest = safeDest(gameDir, rel);
-      if (file.op === 'delete') {
-        fs.rmSync(dest, { force: true });
-        applied.push(rel);
-        continue;
-      }
-      if (file.kind === 'file') {
-        const blob = byName.get(rel);
-        if (!blob) throw new UserError('改动包缺了 ' + rel);
-        fs.mkdirSync(path.dirname(dest), { recursive: true });
-        await extractEntry(zipFile, blob, dest);
-        applied.push(rel);
-        continue;
-      }
-      const baseFile = abs(baselineDir, rel);
-      const base = file.op === 'add' ? null : (fs.existsSync(baseFile) ? readJsonFile(baseFile) : (fs.existsSync(dest) ? readJsonFile(dest) : null));
-      const next = applyJson(base, file);
-      if (next === undefined) fs.rmSync(dest, { force: true });
-      else writeJsonLike(dest, next, fs.existsSync(baseFile) ? baseFile : (fs.existsSync(dest) ? dest : ''));
-      applied.push(rel);
-    }
-  } else {
-    for (const [rel, entry] of byName) {
-      if (!overlayRel(rel)) continue;
-      const dest = safeDest(gameDir, rel);
-      fs.mkdirSync(path.dirname(dest), { recursive: true });
-      await extractEntry(zipFile, entry, dest);
-      applied.push(rel);
-    }
+  const stage = fs.mkdtempSync(path.join(gameDir, '.rpgstudio-patch-'));
+  const operations = [], destinations = new Set();
+  function plan(rel, remove) {
+    const dest = safeDest(gameDir, rel);
+    const key = process.platform === 'win32' ? dest.toLowerCase() : dest;
+    if (!overlayRel(rel) || destinations.has(key)) throw new UserError('改动包里的文件路径不合法或重复：' + rel);
+    destinations.add(key);
+    const staged = safeDest(stage, rel);
+    fs.mkdirSync(path.dirname(staged), { recursive: true });
+    const original = fs.existsSync(dest) ? fileInfo(dest).hash : null;
+    operations.push({ rel, dest, staged, original, remove });
+    return operations[operations.length - 1];
   }
-  if (!applied.length) throw new UserError('这个压缩包里没有能铺到游戏上的改动');
-  return applied;
+  try {
+    if (byName.has('patch.json')) {
+      const patch = await readZipJson(zipFile, byName.get('patch.json'));
+      if (patch.version !== 1 || !Array.isArray(patch.files)) throw new UserError('改动包的清单格式不对');
+      for (const file of patch.files) {
+        if (!file || !['add', 'change', 'delete'].includes(file.op)) throw new UserError('改动包的清单格式不对');
+        const rel = normRel(file.path);
+        const operation = plan(rel, file.op === 'delete');
+        if (operation.remove) continue;
+        if (file.kind === 'file') {
+          const blob = byName.get(rel);
+          if (!blob) throw new UserError('改动包缺了 ' + rel);
+          await extractEntry(zipFile, blob, operation.staged);
+          continue;
+        }
+        const baseFile = abs(baselineDir, rel);
+        // 增量只覆盖清单里的条目，当前工程中其他已改过的条目继续保留。
+        const base = file.op === 'add' ? null : (operation.original ? readJsonFile(operation.dest) : (fs.existsSync(baseFile) ? readJsonFile(baseFile) : null));
+        const next = applyJson(base, file);
+        if (next === undefined) throw new UserError('改动包的文件格式不对：' + rel);
+        writeJsonLike(operation.staged, next, operation.original ? operation.dest : baseFile);
+      }
+    } else {
+      for (const [rel, entry] of byName) {
+        if (!overlayRel(rel)) continue;
+        await extractEntry(zipFile, entry, plan(rel, false).staged);
+      }
+    }
+    if (!operations.length) throw new UserError('这个压缩包里没有能铺到游戏上的改动');
+    // 解压和校验全部完成后，先确认暂存期间没有其他编辑，再备份并同步替换。
+    for (const op of operations) {
+      const current = fs.existsSync(op.dest) ? fileInfo(op.dest).hash : null;
+      if (current !== op.original) throw new UserError('导入期间文件已在别处修改，请重试：' + op.rel);
+    }
+    const backupRoot = options.backupsDir || path.join(gameDir, 'backups', 'studio');
+    fs.mkdirSync(backupRoot, { recursive: true });
+    const backup = fs.mkdtempSync(path.join(backupRoot, 'patch-'));
+    for (const op of operations) if (op.original) copyRel(gameDir, backup, op.rel);
+    const done = [];
+    try {
+      for (const op of operations) {
+        fs.mkdirSync(path.dirname(op.dest), { recursive: true });
+        if (op.remove) fs.rmSync(op.dest, { force: true });
+        else fs.renameSync(op.staged, op.dest);
+        done.push(op);
+      }
+    } catch (error) {
+      for (const op of done.reverse()) {
+        if (op.original) copyRel(backup, gameDir, op.rel);
+        else fs.rmSync(op.dest, { force: true });
+      }
+      throw error;
+    }
+    return operations.map(op => op.rel);
+  } finally { fs.rmSync(stage, { recursive: true, force: true }); }
 }
 
 module.exports = {

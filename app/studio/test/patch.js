@@ -136,9 +136,35 @@ async function applyExportedZip() {
   const patchZip = path.join(root, 'changes.zip');
   fs.writeFileSync(patchZip, writeZip(built.entries));
   assert.equal(Patch.classifyArchive(patchZip), 'patch');
+  const malformedZip = path.join(root, 'incomplete.zip');
+  const badPatch = { version: 1, files: [
+    { path: 'data/Map001.json', op: 'delete' },
+    { path: 'img/missing.png', op: 'add', kind: 'file' },
+  ] };
+  fs.writeFileSync(malformedZip, writeZip([{ name: 'patch.json', data: JSON.stringify(badPatch) }]));
+  const mapBefore = fs.readFileSync(path.join(game, 'data/Map001.json'), 'utf8');
+  await assert.rejects(Patch.applyArchive(snap, game, malformedZip), /缺了/);
+  assert.equal(fs.readFileSync(path.join(game, 'data/Map001.json'), 'utf8'), mapBefore);
+  assert(!fs.readdirSync(game).some(name => name.startsWith('.rpgstudio-patch-')));
+  const current = readMap(game);
+  current.events[2].name = 'already-edited';
+  fs.writeFileSync(path.join(game, 'data/Map001.json'), JSON.stringify(current), 'utf8');
+  const rename = fs.renameSync;
+  fs.renameSync = (from, to) => {
+    if (to === path.join(game, 'img/new.png')) throw new Error('模拟第二个文件写入失败');
+    return rename(from, to);
+  };
+  try { await assert.rejects(Patch.applyArchive(snap, game, patchZip), /模拟第二个文件/); }
+  finally { fs.renameSync = rename; }
+  assert.deepEqual(readMap(game), current);
+  assert(!fs.existsSync(path.join(game, 'img/new.png')));
   await Patch.applyArchive(snap, game, patchZip);
   assert.equal(readMap(game).events[4].name, 'from-patch');
   assert.equal(readMap(game).events[1].name, 'a');
+  assert.equal(readMap(game).events[2].name, 'already-edited');
+  const backupRoot = path.join(game, 'backups/studio');
+  const savedMap = path.join(backupRoot, fs.readdirSync(backupRoot)[0], 'data/Map001.json');
+  assert.equal(JSON.parse(fs.readFileSync(savedMap, 'utf8')).events[4].name, 'old');
   assert.equal(fs.readFileSync(path.join(game, 'img/new.png'), 'utf8'), 'picture');
   assert.equal(fs.readFileSync(path.join(snap, 'data/Map001.json'), 'utf8'), baselineBefore);
   const overlayZip = path.join(root, 'overlay.zip');

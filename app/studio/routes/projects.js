@@ -154,7 +154,7 @@ module.exports = function (ctx) {
             need(p && !p.builtin, '先导入原游戏，再把改动包拖进来');
             const baseline = reg.baselineDir(p);
             need(baseline, '先导入原游戏，再把改动包拖进来');
-            const applied = await Patch.applyArchive(baseline, p.gameDir, tmp);
+            const applied = await Patch.applyArchive(baseline, p.gameDir, tmp, { backupsDir: reg.backupsDir(p) });
             return { applied: applied.length, project: p, info: reg.inspectGame(p.gameDir), view: view() };
           }
           const r = await reg.importZip(tmp, { name: q('title') || '', source: name });
