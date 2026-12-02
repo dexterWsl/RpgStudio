@@ -7,6 +7,7 @@ const path = require('node:path');
 const { createStudio } = require('../handler.js');
 const { blankData } = require('../core/blank.js');
 const { listZip, extractEntry } = require('../core/zip.js');
+const { applyJson } = require('../core/patch.js');
 
 async function verify(dataDir) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'rpgstudio-settlement-'));
@@ -92,8 +93,22 @@ async function verify(dataDir) {
     const zip = path.join(root, 'export.zip');
     fs.writeFileSync(zip, Buffer.from(await response.arrayBuffer()));
     const entries = listZip(zip);
-    assert.deepEqual(entries.map(e => e.name).sort(), [dataDir + '/CommonEvents.json', dataDir + '/Map001.json']);
-    for (const entry of entries) await extractEntry(zip, entry, path.join(target, entry.name));
+    assert.deepEqual(entries.map(e => e.name).sort(), ['patch.json', dataDir + '/CommonEvents.json', dataDir + '/Map001.json'].sort());
+    const patchFile = path.join(root, 'patch.json');
+    await extractEntry(zip, entries.find(e => e.name === 'patch.json'), patchFile);
+    const patch = JSON.parse(fs.readFileSync(patchFile, 'utf8'));
+    assert.deepEqual(patch.files.map(e => e.path).sort(), [dataDir + '/CommonEvents.json', dataDir + '/Map001.json']);
+    const mapEntry = patch.files.find(e => e.path === dataDir + '/Map001.json');
+    const ceEntry = patch.files.find(e => e.path === dataDir + '/CommonEvents.json');
+    assert.equal(mapEntry.kind, 'map');
+    assert(mapEntry.events.some(e => e.id === created.id));
+    assert.equal(ceEntry.kind, 'array');
+    assert(ceEntry.items.some(e => e.id === group.id));
+    for (const entry of patch.files) {
+      const file = path.join(target, entry.path);
+      const next = applyJson(JSON.parse(fs.readFileSync(file, 'utf8')), entry);
+      fs.writeFileSync(file, JSON.stringify(next), 'utf8');
+    }
     const open = (dir, file) => JSON.parse(fs.readFileSync(path.join(dir, dataDir, file), 'utf8'));
     assert.equal(open(original, 'CommonEvents.json')[group.id], undefined);
     assert.equal(open(original, 'Map001.json').events[created.id], undefined);

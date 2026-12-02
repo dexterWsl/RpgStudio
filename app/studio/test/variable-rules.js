@@ -10,6 +10,7 @@ const { createStudio } = require('../handler.js');
 const { blankData } = require('../core/blank.js');
 const { ENTRY, PLUGIN_FILE, SOURCE, rulesOf } = require('../core/variable-rules.js');
 const { listZip, extractEntry } = require('../core/zip.js');
+const { applyJson } = require('../core/patch.js');
 
 function writeTestData(dir) {
   fs.mkdirSync(dir, { recursive: true });
@@ -124,8 +125,16 @@ async function verify(prefix) {
     const zip = path.join(temp, 'export.zip');
     fs.writeFileSync(zip, Buffer.from(await response.arrayBuffer()));
     const entries = listZip(zip);
-    assert.deepEqual(entries.map(e => e.name).sort(), [data + '/System.json', plugins, prefix + PLUGIN_FILE].sort());
+    assert.deepEqual(entries.map(e => e.name).sort(), ['patch.json', plugins, prefix + PLUGIN_FILE, data + '/System.json'].sort());
+    const patchFile = path.join(temp, 'patch.json');
+    await extractEntry(zip, entries.find(e => e.name === 'patch.json'), patchFile);
+    const patch = JSON.parse(fs.readFileSync(patchFile, 'utf8'));
+    const systemEntry = patch.files.find(e => e.path === data + '/System.json');
+    assert(systemEntry, data + '/System.json');
+    const applied = applyJson(JSON.parse(fs.readFileSync(path.join(cover, data, 'System.json'), 'utf8')), systemEntry);
+    fs.writeFileSync(path.join(cover, data, 'System.json'), JSON.stringify(applied), 'utf8');
     for (const e of entries) {
+      if (e.name === 'patch.json') continue;
       const dest = path.join(cover, e.name);
       fs.mkdirSync(path.dirname(dest), { recursive: true });
       await extractEntry(zip, e, dest);
