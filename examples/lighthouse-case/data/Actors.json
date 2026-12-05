@@ -1,49 +1,6 @@
 [
-  null,
-  {
-    "id": 1,
-    "battlerName": "",
-    "characterIndex": 2,
-    "characterName": "People1",
-    "classId": 1,
-    "equips": [
-      0,
-      0,
-      0,
-      0,
-      0
-    ],
-    "faceIndex": 0,
-    "faceName": "",
-    "traits": [],
-    "initialLevel": 1,
-    "maxLevel": 99,
-    "name": "林默",
-    "nickname": "",
-    "note": "",
-    "profile": ""
-  },
-  {
-    "id": 2,
-    "battlerName": "",
-    "characterIndex": 4,
-    "characterName": "People1",
-    "classId": 1,
-    "equips": [
-      0,
-      0,
-      0,
-      0,
-      0
-    ],
-    "faceIndex": 0,
-    "faceName": "",
-    "traits": [],
-    "initialLevel": 1,
-    "maxLevel": 99,
-    "name": "守塔人",
-    "nickname": "",
-    "note": "",
-    "profile": ""
-  }
+null,
+{"id":1,"battlerName":"","characterIndex":0,"characterName":"Actor1","classId":1,"equips":[0,0,0,0,0],"faceIndex":0,"faceName":"","traits":[],"initialLevel":1,"maxLevel":99,"name":"林默","nickname":"刑侦顾问","note":"","profile":"擅长现场痕迹重建与时间差推理的调查官。"},
+{"id":2,"battlerName":"","characterIndex":4,"characterName":"Actor1","classId":1,"equips":[0,0,0,0,0],"faceIndex":0,"faceName":"","traits":[],"initialLevel":1,"maxLevel":99,"name":"周铭","nickname":"现场警员","note":"","profile":"随林默一同冒雨登岛勘查海岬灯塔的年轻警员。"},
+{"id":3,"battlerName":"","characterIndex":6,"characterName":"People1","classId":1,"equips":[0,0,0,0,0],"faceIndex":0,"faceName":"","traits":[],"initialLevel":1,"maxLevel":99,"name":"守塔人","nickname":"灯塔看守","note":"","profile":"常年驻守海岬灯塔的管理员，熟悉配电线路与器械维护。"}
 ]

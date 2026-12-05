@@ -138,6 +138,11 @@ module.exports = function (ctx) {
   function checkImage(im, old) {
     const out = { tileId: 0, characterName: '', characterIndex: 0, direction: 2, pattern: 1, ...(old || {}) };
     const name = String(im.characterName || '');
+    const tileId = !name && im.tileId != null ? int(im.tileId, '图块编号不对') : 0;
+    if (tileId > 0) {
+      need(tileId < 1024, '事件图块只能选 B~E 页（1~1023）');
+      return { tileId, characterName: '', characterIndex: 0, direction: 2, pattern: 0 };
+    }
     if (name) need(project.findImage('characters', name), '行走图「' + name + '」不存在');
     out.characterName = name;
     out.tileId = 0;

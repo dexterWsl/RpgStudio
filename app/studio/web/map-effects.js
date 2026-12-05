@@ -236,6 +236,12 @@
     const blocks = spriteset._studioLightBlockers.blocks;
     const states = $gameMap._rsLightStates?.[mapId] || {};
     const ranges = $gameMap._rsLightRanges?.[mapId] || {};
+    const anyOn = lights.some(light => (states[lightKey(light)] ?? light.enabled) && !(light.layer && (hidden & (1 << (light.layer - 1)))));
+    if (!anyOn && !lights.some(light => light.enabled)) {
+      if (spriteset._studioShade) spriteset._studioShade.visible = false;
+      spriteset._studioLightFrame = '';
+      return;
+    }
     const frame = [w, h, $gameMap.displayX(), $gameMap.displayY(), screenX, screenY, facing, hidden, JSON.stringify(states), JSON.stringify(ranges)].join('/');
     if (!reset && spriteset._studioLightFrame === frame) return;
     if (!spriteset._studioShade) {

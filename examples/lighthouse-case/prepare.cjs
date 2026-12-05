@@ -3,9 +3,12 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { createGame, engineInfo } = require('../../app/studio/core/blank.js');
+const stage = require('../../app/studio/core/stage.js');
 const mapEffects = require('../../app/studio/core/map-effects.js');
 const games = require('../../app/studio/core/games.js');
 const variableRules = require('../../app/studio/core/variable-rules.js');
+const layeredPortrait = require('../../app/studio/core/layered-portrait.js');
+const animatedPortrait = require('../../app/studio/core/animated-portrait.js');
 const { installRuntimePlugin } = require('../../app/studio/core/runtime-plugin.js');
 
 function prepare(engineDir, destination) {
@@ -25,7 +28,7 @@ function prepare(engineDir, destination) {
 
   const title = '海岬灯塔伪装案';
   const { dir } = createGame(destination, { title, engineDir: engine.dir, copyAssets: false });
-  const optional = ['Window', 'ButtonSet', 'IconSet', 'GameOver']
+  const optional = ['Window', 'ButtonSet', 'IconSet', 'GameOver', 'Shadow1']
     .map(name => `img/system/${name}.png`)
     .filter(file => fs.existsSync(path.join(engine.dir, file)));
   for (const file of [...required, ...optional]) {
@@ -48,10 +51,12 @@ function prepare(engineDir, destination) {
   fs.writeFileSync(systemPath, JSON.stringify(system, null, 2) + '\n', 'utf8');
 
   const backups = path.join(dir, 'backups/studio');
+  stage.ensure(dir, backups);
   mapEffects.ensure(dir, backups);
-  for (const plugin of [games, variableRules]) {
+  for (const plugin of [layeredPortrait, animatedPortrait, games, variableRules]) {
     installRuntimePlugin(dir, backups, { entry: plugin.ENTRY, source: plugin.SOURCE, backupPrefix: plugin.ENTRY.name });
   }
+  fs.rmSync(path.join(dir, 'backups'), { recursive: true, force: true });
   console.log('灯塔工程已生成 ' + dir);
 }
 

@@ -1,21 +1,28 @@
-# 海岬灯塔伪装案
+# 《海岬灯塔伪装案》示例工程
 
-这是 rpgStudio 的 RPG Maker MZ 示例工程。白天回放和雨夜勘查使用同一张地图，演示图层、通行格、天气、手电、气泡、静态立绘和台词配音。完成一笔画和推箱子并找到五处线索后，变量组「证据齐全」开启，玩家可以沿走廊追上守塔人。
+基于**原生 RPG Maker MZ 引擎**，100% 使用 `rpgStudio` 自身工具链（地图四层备注命名、远景图、挡光图块规则、手电光束、动态分层立绘、头顶常驻标记、配音台词、布尔变量组与三种内置地图玩法）编写的完整悬疑探案短篇。工程内不含任何手写游戏 JS 脚本或手工篡改的事件 JSON。
 
-## 生成并打开
+## 生成可运行工程
 
-在仓库根目录运行下面的命令。将参数换成本机 RPG Maker MZ 安装目录中的 `newdata` 文件夹。生成器从中取用原版引擎、图块、行走图和音效，默认将工程写到 `data/examples/lighthouse-case`。可加第二个参数指定空的输出目录。
+需要本机装有原版 RPG Maker MZ（或其 `newdata` 基础工程目录），提供引擎运行时与基础室内图块：
 
-```powershell
-node examples/lighthouse-case/prepare.cjs "C:\RPG Maker MZ\newdata"
+```bash
+node examples/lighthouse-case/prepare.cjs "C:/Program Files/RPG Maker MZ/newdata"
 ```
 
-打开 rpgStudio，在「工程」里导入生成的目录。也可以运行下面的命令直接打开工程。
+默认输出到 `data/examples/lighthouse-case`，也可在第二个参数指定任意空目录。生成后可在 `rpgStudio` 中直接导入编辑、预览或试玩，也可双击目录内的 `开始游戏.cmd` 独立运行。
 
-```powershell
-node app/studio/server.js --project data/examples/lighthouse-case
+若需从空白原生 MZ 工程重新通过 `rpgStudio` 后端 API 全量构建 `examples/lighthouse-case/data/`：
+
+```bash
+node examples/lighthouse-case/build-with-studio.cjs "C:/Program Files/RPG Maker MZ/newdata"
 ```
 
-在地图 1 查看「侦查主流程」事件，在「数值」查看「证据齐全」变量组。试玩时按确认键推进对话、方向键移动，机关中按 `R` 重置。生成的工程也可以用其中的 `开始游戏.cmd` 启动。这个示例使用静态立绘。
+## 案件流程与覆盖能力
 
-使用 RPG Maker MZ 制作。©Gotcha Gotcha Games Inc./YOJI OJIMA 2020。RPG Maker MZ 引擎与原版素材依照原厂授权使用，提取、修改和另行分发适用原厂条款。 [RPG Maker MZ 使用协议](https://rpgmakerofficial.com/product/MZ_help-en/02.html)
+1. **第一幕 · 傍晚行凶与伪装序幕（`#场景 杀人隐藏线索`）**：开场在正常白天光线下自动演绎守塔人失手行凶、撕毁日志、拔乱跳线、暗格藏凶器与排水口洗血的五处伪装，结束后自动归还主角林默。
+2. **第二幕 · 暴雨黑夜手电自由勘查**：通过 `#图层 雨夜水渍/血迹/机关 显示`、`#天气 暴雨`、`#色调 夜晚`、`#光源 主角 开` 与动态分层立绘画中画切入雨夜现场，交还玩家方向键自由移动探索。五处头顶标记物证可按任意顺序调查，每查明一处手电光束逐级衰减变暗：
+   - **物证① 井口尸体 `(10, 5)`**、**物证② 值班书桌 `(4, 5)`**、**物证⑤ 排水口 `(15, 10)`**：配音演出、静态立绘与现场痕迹比对。
+   - **物证③ 配电箱 `(15, 4)` → 内置玩法「配电回路」（一笔画）**：不重复走遍地面 6 格导槽合闸，点亮应急光源。
+   - **物证④ 储物重木箱 `(3, 10)/(4, 10)` → 内置玩法「挪开货箱」（推箱子）**：在 `4×3` 储物区将两只重木箱推上左侧上下两块配重压板，弹开 `(2, 10)` 暗格显露带血扳手。
+3. **第三幕 · 布尔变量组「证据齐全」与绕柱追捕（「雨夜追捕」追逐玩法）**：五处物证与两处机关全部完成后，`RpgStudio_VariableRules` 自动点亮 `证据齐全` 开关触发闭环推理；守塔人现身后进入中央大厅，玩家借助四根实时投射阴影的挡光石柱迂回绕开追捕、冲向井口总闸，破案迎来天亮。

@@ -193,6 +193,7 @@
     $gameSystem._studioMapGame=null;
   }
   function arrive(s) {
+    if($gameMap.refreshIfNeeded)$gameMap.refreshIfNeeded();
     s.phase='playing'; s.cursor=null;s.positions={};
     for(const id of [...s.game.boxes,s.game.hunter].filter(Boolean)){
       const ev=$gameMap.event(id);
@@ -231,8 +232,12 @@
       SceneManager.goto(Scene_Gameover);
       return;
     }
-    if(s.game.local && $gameMap.mapId()===s.game.mapId){
-      if(!win)$gamePlayer.locate(...xy(s.game.start));
+    if(s.origin.map===s.game.mapId && $gameMap.mapId()===s.game.mapId){
+      if(!win){
+        const [x,y]=s.game.local?xy(s.game.start):[s.origin.x,s.origin.y];
+        $gamePlayer.locate(x,y);
+        if(!s.game.local)$gamePlayer.setDirection(s.origin.dir);
+      }
       restore(s);
     }else{
       const [x,y]=s.game.local?xy(s.game.start):[s.origin.x,s.origin.y];
@@ -253,7 +258,7 @@
     this.setWaitMode('studioMapGame');
     $gameVariables.setValue(game.variable,0);
     $gameTemp.clearDestination();
-    if(game.local){$gamePlayer.locate(...xy(game.start));arrive(s);}
+    if(game.local || $gameMap.mapId()===game.mapId){$gamePlayer.locate(...xy(game.start));arrive(s);}
     else $gamePlayer.reserveTransfer(game.mapId,...xy(game.start),2,0);
   };
   const waiting=Game_Interpreter.prototype.updateWaitMode;
@@ -280,8 +285,17 @@
   const start=Game_Event.prototype.start;
   Game_Event.prototype.start=function(){
     const s=active();
-    if(s && s.origin.map===$gameMap.mapId() && s.caller.eventId()===this.eventId())return;
+    if(s && s.origin.map===$gameMap.mapId() && s.caller && s.caller.eventId && s.caller.eventId()===this.eventId())return;
+    if(onMap(s) && (s.game.boxes.includes(this.eventId()) || s.game.hunter===this.eventId()))return;
     start.call(this);
+  };
+  const eventCollide=Game_Event.prototype.isCollidedWithEvents;
+  Game_Event.prototype.isCollidedWithEvents=function(x,y){
+    const s=active();
+    if(onMap(s) && (s.game.boxes.includes(this.eventId()) || s.game.hunter===this.eventId())){
+      return $gameMap.eventsXyNt(x,y).some(e=>e!==this && (e.isNormalPriority() || s.game.boxes.includes(e.eventId())));
+    }
+    return eventCollide.call(this,x,y);
   };
   const ordinaryMove=Game_Event.prototype.updateSelfMovement;
   Game_Event.prototype.updateSelfMovement=function(){
