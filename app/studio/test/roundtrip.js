@@ -10,6 +10,7 @@
 // 退出码：0 全部通过；1 有失败
 const path = require('path');
 const { createStudio } = require('../handler.js');
+const { BGM_LINE, splitVoice, formatVoice } = require('../core/audio-cues.js');
 
 const args = process.argv.slice(2);
 const dir = args.find(a => !a.startsWith('--'));
@@ -54,9 +55,14 @@ T.xref.each((at, list) => {
   const r0 = run(al.text);
   if (!r0.unchanged || J(r0.list) !== J(list)) return fail(where, '不改直接保存，结果不一样');
   const lines = al.text.split('\n');
-  const k = lines.findIndex(l => { const s = stripBar(l).trim(); return s && !/^[#＃■＋+]/.test(s); });
+  const k = lines.findIndex(l => {
+    const s = stripBar(l).trim();
+    return s && !/^[#＃■＋+]/.test(s) && !BGM_LINE.test(s);
+  });
   if (k >= 0) {
-    const t = lines.slice(); t[k] += '（改）';
+    const t = lines.slice();
+    const spoken = splitVoice(t[k]);
+    t[k] = formatVoice(spoken.text + '（改）', spoken.voice);
     try {
       const r = run(t.join('\n'));
       const diff = r.list.map((c, i) => (JSON.stringify([c.code, c.indent, c.parameters]) === JSON.stringify([list[i].code, list[i].indent, list[i].parameters]) ? -1 : i)).filter(i => i >= 0);

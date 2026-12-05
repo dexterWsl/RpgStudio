@@ -22,8 +22,14 @@ async function test() {
   const terrain = new Array(width * height).fill(0);
   terrain[0] = Effects.cell(3, 0);
   terrain[4 * width + 4] = Effects.cell(2, 6);
+  const passage = new Array(width * height).fill(0);
+  passage[0] = Effects.PASSAGE.BLOCKED;
+  passage[4 * width + 4] = Effects.PASSAGE.OPEN;
   const weather = { type: 'snow', power: 4, frames: 60 };
   map.note = Effects.writeWeather(Effects.writeTerrain('地图备注', width, terrain), weather);
+  map.note = Effects.writePassage(map.note, width, passage);
+  map.rpgStudioLights = [[0, 0], [4, 4]].map(([x, y]) =>
+    Effects.normalizeLight({ target: 'tile', x, y, mode: 'circle', radius: 4, direction: 6, layer: 3 }));
   map.data[0] = 6;
   for (const [z, value] of [[0, 9], [1, 11], [4, 3], [5, 42]]) map.data[cell(width, height, z, 4, 4)] = value;
   map.events[1] = event('保留的 NPC', 4, 4, [command(203, [0, 0, 5, 5, 0]), command(285, [1, 0, 0, 6, 6])]);
@@ -76,6 +82,9 @@ async function test() {
     await api('map/update', { map: 1, width: 9 }, 400);
     assert.equal(JSON.stringify(studio.project.sys().rpgStudioGames), beforeCrop);
     assert.equal(larger.data[cell(larger.width, larger.height, 0, 2, 1)], 6);
+    assert.equal(larger.passage[larger.width + 2], Effects.PASSAGE.BLOCKED);
+    assert.equal(larger.passage[0], Effects.PASSAGE.DEFAULT);
+    assert.deepEqual(larger.lights.map(({ x, y }) => [x, y]), [[2, 1], [6, 5]]);
     const blocked = await api('map/resize', { map: 1, hash: larger.hash, edges: { left: 0, right: -14, top: 0, bottom: 0 } }, 400);
     assert.match(blocked.error, /游戏起点/);
     assert.match(blocked.error, /传送落点/);
@@ -88,6 +97,9 @@ async function test() {
     assert.equal(final.data[0], 0);
     for (const [z, value] of [[0, 9], [1, 11], [4, 3], [5, 42]]) assert.equal(final.data[cell(final.width, final.height, z, 3, 3)], value);
     assert.equal(final.terrain[3 * final.width + 3], Effects.cell(2, 6));
+    assert.equal(final.passage[3 * final.width + 3], Effects.PASSAGE.OPEN);
+    assert(!final.passage.includes(Effects.PASSAGE.BLOCKED));
+    assert.deepEqual(final.lights.map(({ x, y }) => [x, y]), [[3, 3]]);
     const p = studio.project;
     const gameConfig = p.sys().rpgStudioGames[0];
     assert.equal(gameConfig.start, '3,3');

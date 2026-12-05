@@ -9,7 +9,7 @@
 </head>
 <body class="project-picker">
 <header>
-  <button id="navToggle" class="quiet small" aria-label="打开目录">目录</button>
+  <button id="navToggle" class="quiet small" aria-controls="nav" aria-expanded="false">目录</button>
   <a class="brand" href="#/"><b>rpg</b>Studio</a>
   <div class="gamepick" id="proj"></div>
   <div class="stagepick" id="stagePick" hidden></div>
@@ -27,44 +27,61 @@
 
 <div class="shell noside" id="shell">
   <nav id="nav" aria-label="目录">
-    <div class="navlinks" id="navlinks">
-      <div class="navswitch" role="tablist" aria-label="功能">
-        <button type="button" class="navgroup-h" role="tab" data-group="extra" aria-selected="false">扩展</button>
-        <button type="button" class="navgroup-h on" role="tab" data-group="base" aria-selected="true">基础</button>
+    <div class="nav-browser-tabs" role="group" aria-label="浏览地图和公共事件">
+      <button type="button" class="on" data-tab="maps" id="navMaps" aria-controls="navlist" aria-pressed="true">地图</button>
+      <button type="button" data-tab="ces" aria-controls="navlist" aria-pressed="false">公共事件</button>
+    </div>
+    <div class="navfilter"><input id="navq" type="search" placeholder="筛选地图" aria-label="筛选地图" autocomplete="off"></div>
+    <div class="navlist" id="navlist"></div>
+    <div class="nav-actions">
+      <div class="nav-action-row" data-nav-actions="maps">
+        <button type="button" class="small" id="newMapTop">新建地图</button>
+        <button type="button" class="quiet small" id="newMapTemplate">地图模板</button>
       </div>
-      <section class="navgroup" data-group="extra">
+      <div class="nav-action-row hidden" data-nav-actions="ces">
+        <button type="button" class="small" id="newCe">新建公共事件</button>
+      </div>
+    </div>
+    <div class="navlinks" id="navlinks">
+      <section aria-labelledby="navMaterialLabel">
+        <h2 id="navMaterialLabel">地图与素材</h2>
         <div class="navsub">
-          <a href="#/" data-k="home">概览</a>
+          <a href="#/tilesets" data-k="tilesets">图块集</a>
+          <a href="#/assets" data-k="assets">导入素材</a>
+          <a href="#/tools" data-k="tools">工具</a>
+          <a href="#/sprites" data-k="sprites">小人库</a>
+        </div>
+      </section>
+      <section aria-labelledby="navStoryLabel">
+        <h2 id="navStoryLabel">剧情与人物</h2>
+        <div class="navsub">
           <a href="#/progress" data-k="progress">剧情进度</a>
           <a href="#/scenes" data-k="scenes">场景</a>
-          <a href="#/games" data-k="games">游戏</a>
-          <a href="#/settlements" data-k="settlements">结算组</a>
+          <a href="#/people" data-k="people">人物</a>
           <a href="#/quests" data-k="quests">任务</a>
-          <a href="#/plugins" data-k="plugins">插件</a>
-          <a href="#/check" data-k="check">结构检查</a>
+          <a href="#/gallery" data-k="gallery">回想房</a>
+          <a href="#/games" data-k="games">小游戏</a>
         </div>
       </section>
-      <section class="navgroup open" data-group="base">
+      <section aria-labelledby="navDataLabel">
+        <h2 id="navDataLabel">游戏数据</h2>
         <div class="navsub">
           <a href="#/inventory" data-k="inventory">物品与装备</a>
+          <a href="#/settlements" data-k="settlements">结算组</a>
           <a href="#/names/var" data-k="var">数值 <em id="nVar"></em></a>
           <a href="#/names/switch" data-k="switch">开关 <em id="nSw"></em></a>
-          <button type="button" class="navitem" data-k="map" id="navMaps">地图</button>
-          <a href="#/gallery" data-k="gallery">回想房</a>
-          <a href="#/people" data-k="people">人物</a>
-          <a href="#/sprites" data-k="sprites">小人库</a>
-          <a href="#/tilesets" data-k="tilesets">图块集</a>
-          <a href="#/system" data-k="system">游戏设置</a>
-          <a href="#/assets" data-k="assets">导入素材</a>
         </div>
       </section>
+      <details class="nav-maintenance">
+        <summary>工程</summary>
+        <div class="navsub">
+          <a href="#/" data-k="home">概览</a>
+          <a href="#/system" data-k="system">游戏设置</a>
+          <a href="#/check" data-k="check">结构检查</a>
+          <a href="#/plugins" data-k="plugins">插件</a>
+        </div>
+      </details>
     </div>
-    <div class="tabs" role="tablist">
-      <button class="on" data-tab="maps" role="tab">地图</button>
-      <button data-tab="ces" role="tab">公共事件</button>
-    </div>
-    <div class="navfilter"><input id="navq" type="search" placeholder="筛选" autocomplete="off"></div>
-    <div class="navlist" id="navlist"></div>
   </nav>
   <main id="main"><div class="loading">正在读取工程…</div></main>
   <aside id="side" aria-label="引用"></aside>
@@ -94,6 +111,7 @@
 <script src="/studio/js/quests.js"></script>
 <script src="/studio/js/world-time.js"></script>
 <script src="/studio/js/map-templates.js"></script>
+<script src="/studio/js/tile-rules.js"></script>
 <script src="/studio/js/map-enemies.js"></script>
 <script src="/studio/js/enemies.js"></script>
 <script src="/studio/js/relationships.js"></script>
@@ -117,6 +135,9 @@
 <script src="/studio/js/settlements.js"></script>
 <script src="/studio/js/projects.js"></script>
 <script src="/studio/js/assets.js"></script>
+<script src="/studio/tools/index.js"></script>
+<script src="/studio/tools/image-editor/editor.js"></script>
+<script src="/studio/tools/tileset-maker/editor.js"></script>
 <script src="/studio/js/tilesets.js"></script>
 <script src="/studio/js/system.js"></script>
 <script src="/studio/js/main.js"></script>

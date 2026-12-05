@@ -41,11 +41,21 @@ node app/studio/test/roundtrip.js "D:\Games\我的游戏"   # 改台词必须无
 node app/studio/test/progress.js  "D:\Games\我的游戏"   # 剧情进度自检
 ```
 
-## 改图（把素材改成游戏分辨率）
+## 示例工程
+
+[海岬灯塔伪装案](examples/lighthouse-case/README.md) 可从本机 RPG Maker MZ 安装目录生成，演示同地图图层切换、雨夜手电、配音、变量组、一笔画、推箱子和追捕。
+
+## 素材工具
+
+编辑器左侧「工具」包含「改图」和「制作图块集」。导入素材时，可以对单张 CG 点「处理 CG」，调整之后选择下载 PNG 或导入当前游戏。
+
+「制作图块集」可以一次打开多张桌椅、食物等小图，在 A5、B–E 页上手动摆放或自动排版。可以逐页下载 PNG，也可以把填过的页导入游戏并创建图块集。图块集页面内有规格、通行设置和地图使用教程。
+
+### 独立改图工具
 
 游戏画面是 **1104×621**，RPG Maker 的「显示图片」又是按 1:1、左上角对齐画的——所以 CG / 立绘必须正好是 1104×621，不然只会露出左上角一块。
 
-双击 **`tools\改图.cmd`**（需要 Python 3 + Pillow）打开一个小工具：
+双击 **`tools\改图.cmd`**（需要 Python 3 + Pillow）打开独立改图工具：
 
 - 打开任意图片（JPG / PNG / WebP 都行，透明底保留）；**也可以直接从资源管理器把图拖进窗口**（或 Ctrl+O）；
 - 左键拖动摆位置、滚轮缩放（以鼠标那点为中心）、方向键微调 1 像素（Shift 是 10）；
@@ -65,7 +75,7 @@ app/start.js              本地版启动器：检查环境 → 起服务 → �
 app/studio/               编辑器本体（server / handler / core / routes / profiles / web）
 runtime/node/             本地版自带的 Node.js（不进仓库，发布时打进去）
 tools/build-release.js    打发布包
-tools/改图.py             把图片摆进固定画面（默认 1104×621）再导出，双击 改图.cmd 打开
+tools/改图/               独立改图工具，入口为 tools/改图.cmd
 data/                     你的东西：导入的游戏、备份、设置（不进仓库）
 ```
 

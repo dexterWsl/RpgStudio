@@ -14,11 +14,11 @@ module.exports = function (ctx) {
   const { project, where, hint, tools, opts } = ctx;
   const V = ctx.views;
   // ---------- 读 ----------
-  function pageView(T, list, extra = {}) {
+  function pageView(T, list, extra = {}, mapId = 0) {
     const al = T.merger.analyzeList(list, { baseIndent: 0 });
     return {
       ...extra,
-      outline: T.describer.outline(list),
+      outline: T.describer.outline(list, { mapId }),
       script: { editable: al.editable, reason: al.reason || '', text: al.text },
       mark: marks.get(list),
       commands: list.length,
@@ -55,7 +55,7 @@ module.exports = function (ctx) {
         priorityType: pg.priorityType, priorityText: PRIORITIES[pg.priorityType] || '',
         image: pg.image,
         moveType: pg.moveType, through: pg.through,
-      })),
+      }, mapId)),
     };
   }
 
@@ -84,7 +84,7 @@ module.exports = function (ctx) {
       const al = T.merger.analyzeList(list, { baseIndent: 0 });
       if (!al.editable) throw new UserError('这一页不能用编辑框改：' + (al.reason || '结构复杂'));
       let merged;
-      try { merged = T.merger.mergeList(list, String(b.text || ''), { analysis: al }); }
+      try { merged = T.merger.mergeList(list, String(b.text || ''), { analysis: al, mapId: at.type === 'map' ? at.map : 0 }); }
       catch (e) { throw new UserError(e.message); }
       if (merged.unchanged) return { unchanged: true };
       const v = T.validator.newProblems(list, merged.list);
@@ -180,7 +180,8 @@ module.exports = function (ctx) {
       //   choice/relabel?label=&lockNeed=&hideNeed=   按「要满足什么」重写选项文字里的条件标记
       'line/parse'(T, q) {
         const text = String(q('text') || '').slice(0, 2000);
-        try { return { items: T.script.parseScript(text) }; } catch (e) { return { items: [], error: e.message }; }
+        const mapId = q('map') ? Number(q('map')) || 0 : 0;
+        try { return { items: T.script.parseScript(text, { mapId }) }; } catch (e) { return { items: [], error: e.message }; }
       },
       'choice/needs'(T, q) {
         let labels = [];
@@ -211,12 +212,13 @@ module.exports = function (ctx) {
         const docs = { [fileOf(at)]: project.readFresh(fileOf(at)) };
         const { holder } = locate(docs, at);
         const list = holder.list || [END()];
+        const mapId = at.type === 'map' ? at.map : 0;
         let merged;
-        try { merged = T.merger.mergeList(list, String(b.text || ''), { baseIndent: 0 }); }
+        try { merged = T.merger.mergeList(list, String(b.text || ''), { baseIndent: 0, mapId }); }
         catch (e) { throw new UserError(e.message); }
         const v = T.validator.newProblems(list, merged.list);
         return {
-          ok: true, unchanged: merged.unchanged, outline: T.describer.outline(merged.list), problems: v.fresh,
+          ok: true, unchanged: merged.unchanged, outline: T.describer.outline(merged.list, { mapId }), problems: v.fresh,
           warnings: [
             ...(merged.droppedConditions ? ['保存后会拆掉 ' + merged.droppedConditions + ' 个条件：「如果」里的内容提上来，「否则」那段删掉'] : []),
             ...v.warnings.map(w => w.msg),

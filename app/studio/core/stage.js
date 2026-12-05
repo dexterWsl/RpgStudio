@@ -18,10 +18,11 @@ const fs = require('fs');
 const path = require('path');
 const { MARK } = require('./scenes.js');
 const marks = require('./marks.js');
+const { VOICE_PREFIX, validName, voiceBefore } = require('./audio-cues.js');
 
 const PLUGIN = 'RpgStudio_Stage';
-const VERSION = 20;
-const DESCRIPTION = 'rpgStudio 演出：飘字、按名字动、场景里换人演、选项条件';
+const VERSION = 23;
+const DESCRIPTION = 'rpgStudio 演出：配音、场景音乐、光源、飘字、动作和选项条件';
 const ENTRY = { name: PLUGIN, status: true, description: DESCRIPTION, parameters: {} };
 const PLUGIN_FILE = `js/plugins/${PLUGIN}.js`;
 const KEY = 'rpgStudioStage';
@@ -29,6 +30,10 @@ const used = system => system?.[KEY] === true;
 
 // 插件指令和参数（MZ 的插件指令每个参数一行续行「谁 = 林屿」，跟 RPG Maker MZ 编辑器写出来的一样）
 const COMMANDS = {
+  bgm: { text: '场景音乐', args: [['name', '曲名'], ['ending', '结束并恢复']] },
+  light: { text: '切换光源', args: [['target', '光源'], ['on', '开启']] },
+  lightRange: { text: '调整光源范围', args: [['target', '光源'], ['radius', '照射距离'], ['angle', '光束张角']] },
+  tileLayer: { text: '地图图层显隐', args: [['layer', '图层'], ['show', '显示']] },
   float: { text: '飘字', args: [['who', '谁'], ['text', '文字']] },
   speech: { text: '文字气泡', args: [['who', '谁'], ['text', '文字']] },
   act: { text: '动作', args: [['who', '谁'], ['steps', '步骤'], ['wait', '等做完']] },
@@ -88,6 +93,61 @@ const pluginSource = () => `//==================================================
  *       速度1~6、慢、快、隐身、现身、穿透、不穿透、踏步、停步、
  *       气泡：！ ？ ♪ ♥ 怒 汗 乱 … 灯 Zzz
  * 走不过去的那一步会跳过，不会卡住。
+ *
+ * @command bgm
+ * @text 场景音乐
+ * @arg name
+ * @text 曲名
+ * @type file
+ * @dir audio/bgm
+ * @arg ending
+ * @text 结束并恢复
+ * @type boolean
+ * @default false
+ *
+ * @command light
+ * @text 切换光源
+ * @arg target
+ * @text 光源
+ * @desc player 代表主角，地图光源写成 x,y
+ * @default player
+ * @arg on
+ * @text 开启
+ * @type boolean
+ * @default true
+ *
+ * @command lightRange
+ * @text 调整光源范围
+ * @arg target
+ * @text 光源
+ * @desc player 代表主角，地图光源写成 x,y
+ * @default player
+ * @arg radius
+ * @text 照射距离（格）
+ * @type number
+ * @min 0.5
+ * @max 256
+ * @decimals 1
+ * @default 6
+ * @arg angle
+ * @text 光束张角（度）
+ * @type number
+ * @min 1
+ * @max 360
+ * @default 60
+ *
+ * @command tileLayer
+ * @text 地图图层显隐
+ * @arg layer
+ * @text 图层
+ * @type number
+ * @min 1
+ * @max 4
+ * @default 1
+ * @arg show
+ * @text 显示
+ * @type boolean
+ * @default true
  *
  * @command float
  * @text 飘字
@@ -603,6 +663,65 @@ const pluginSource = () => `//==================================================
     if (!$gameParty.inBattle()) touch(this);
     return _command201.apply(this, arguments);
   };
+
+  const VOICE_PREFIX = ${JSON.stringify(VOICE_PREFIX)};
+  const validName = ${validName.toString()};
+  const voiceBefore = ${voiceBefore.toString()};
+  const command101 = Game_Interpreter.prototype.command101;
+  Game_Interpreter.prototype.command101 = function() {
+    if (!$gameMessage.isBusy()) $gameMessage._rsVoice = voiceBefore(this._list, this._index);
+    return command101.apply(this, arguments);
+  };
+  const clearMessage = Game_Message.prototype.clear;
+  Game_Message.prototype.clear = function() {
+    clearMessage.call(this);
+    this._rsVoice = "";
+  };
+  // 录音独立走 SE 音量，翻页时只停止这一条录音。
+  let voiceBuffer;
+  function stopVoice() {
+    if (!voiceBuffer) return;
+    if (voiceBuffer.destroy) voiceBuffer.destroy();
+    else voiceBuffer.stop();
+    voiceBuffer = null;
+  }
+  const startMessage = Window_Message.prototype.startMessage;
+  Window_Message.prototype.startMessage = function() {
+    stopVoice();
+    startMessage.call(this);
+    const name = $gameMessage._rsVoice;
+    if (!name) return;
+    voiceBuffer = AudioManager.createBuffer(MZ ? "se/" : "se", name);
+    AudioManager.updateSeParameters(voiceBuffer, { name, volume: 90, pitch: 100, pan: 0 });
+    voiceBuffer.play(false);
+  };
+  const terminateMessage = Window_Message.prototype.terminateMessage;
+  Window_Message.prototype.terminateMessage = function() {
+    stopVoice();
+    terminateMessage.call(this);
+  };
+  const stopAllAudio = AudioManager.stopAll;
+  AudioManager.stopAll = function() {
+    stopVoice();
+    stopAllAudio.call(this);
+  };
+
+  function sceneBgm(interp, name, ending) {
+    const stack = interp._rsBgm || (interp._rsBgm = []);
+    if (!ending) {
+      if (!validName(name)) return;
+      stack.push({ name, previous: AudioManager.saveBgm() });
+      AudioManager.playBgm({ name, volume: 90, pitch: 100, pan: 0 });
+      return;
+    }
+    const cue = stack[stack.length - 1];
+    if (!cue || (name && cue.name !== name)) return;
+    stack.pop();
+    // 换地图等原生流程已经播放了另一首时，让那首继续播放。
+    if (AudioManager.saveBgm().name !== cue.name) return;
+    if (cue.previous.name) AudioManager.replayBgm(cue.previous);
+    else AudioManager.stopBgm();
+  }
   let _rsRefreshing = 0;
   const _mapRefresh = Game_Map.prototype.refresh;
   Game_Map.prototype.refresh = function() {
@@ -624,6 +743,7 @@ const pluginSource = () => `//==================================================
     const eventId = this._eventId;
     const depth = this._depth || 0;
     this._rsDirty = false;
+    while (this._rsBgm && this._rsBgm.length) sceneBgm(this, "", true);
     _terminate.call(this);
     if (s) restore(s);
     // 只在玩家刚看完的那段结束时刷新。并行事件每帧都会结束，跟着刷会把条件判断再跑一遍
@@ -751,13 +871,35 @@ const pluginSource = () => `//==================================================
 
   // ---------- 插件指令 ----------
   const yes = v => v === true || v === "true";
+  if (typeof Tilemap !== "undefined") {
+    const readMapData = Tilemap.prototype._readMapData;
+    Tilemap.prototype._readMapData = function(x, y, z) {
+      if (z >= 0 && z < 4 && this._mapData === $dataMap?.data &&
+          ($gameMap?._rsHiddenLayers?.[$gameMap.mapId()] & (1 << z))) return 0;
+      return readMapData.call(this, x, y, z);
+    };
+  }
+  function setTileLayer(layer, show) {
+    if (!Number.isInteger(layer) || layer < 1 || layer > 4 || !$gameMap || $gameParty.inBattle()) return;
+    const current = $gameMap.mapId(), bit = 1 << (layer - 1);
+    const masks = $gameMap._rsHiddenLayers ||= {};
+    const old = masks[current] || 0;
+    const next = show ? old & ~bit : old | bit;
+    if (old === next) return;
+    masks[current] = next;
+    SceneManager._scene?._spriteset?._tilemap?.refresh();
+  }
   const run = (interp, cmd, a) => {
     if (cmd === "float" || cmd === "speech") addFloat(interp, a.who, a.text, cmd === "speech");
     else if (cmd === "act") act(interp, a.who, a.steps, yes(a.wait));
     else if (cmd === "as") actAs(interp, a);
     else if (cmd === "transfer") sceneTransfer(interp, a);
+    else if (cmd === "bgm") sceneBgm(interp, a.name, yes(a.ending));
+    else if (cmd === "light" && !$gameParty.inBattle()) $gameMap.rpgStudioSetLight?.(a.target, yes(a.on));
+    else if (cmd === "lightRange" && !$gameParty.inBattle()) $gameMap.rpgStudioSetLightRange?.(a.target, Number(a.radius), Number(a.angle));
+    else if (cmd === "tileLayer") setTileLayer(Number(a.layer), yes(a.show));
   };
-  if (MZ) for (const cmd of ["float", "speech", "act", "as", "transfer"]) PluginManager.registerCommand(NAME, cmd, function(a) { run(this, cmd, a); });
+  if (MZ) for (const cmd of ${JSON.stringify(Object.keys(COMMANDS))}) PluginManager.registerCommand(NAME, cmd, function(a) { run(this, cmd, a); });
   // MV：插件指令是一行字「RpgStudio_Stage float {...}」
   const _pluginCommand = Game_Interpreter.prototype.pluginCommand;
   Game_Interpreter.prototype.pluginCommand = function(command, args) {
@@ -793,7 +935,7 @@ function commands(cmd, args, mz) {
 }
 const hasChoiceCond = list => (list || []).some(c => c && c.code === 102 && (c.parameters[0] || []).some(t => /<<\[.*?\]>>|\(\(\[.*?\]\)\)/.test(String(t))));
 const usesStage = list => (list || []).some(isStageCmd);
-const wants = list => usesStage(list) || hasChoiceCond(list) || !!marks.get(list);
+const wants = list => usesStage(list) || hasChoiceCond(list) || !!marks.get(list) || (list || []).some((c, i) => c?.code === 101 && voiceBefore(list, i));
 
 // 装上 / 更新插件；返回做了什么（'' = 本来就装好了）
 function ensure(root) {

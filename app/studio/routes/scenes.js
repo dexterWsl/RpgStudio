@@ -70,18 +70,19 @@ module.exports = function (ctx) {
 
   // 编辑框里的字先合并成指令（不写盘），再翻成步骤
   function playText(T, b) {
-    let base = [MARK_CMD(), END()];
+    let base = [MARK_CMD(), END()], mapId = 0;
     if (b.at) {
       const at = target(b.at);
+      if (at.type === 'map') mapId = at.map;
       const docs = { [fileOf(at)]: project.readFresh(fileOf(at)) };
       base = clone(holderOf(docs, at).list || [END()]);
     }
     const al = T.merger.analyzeList(base, { baseIndent: 0 });
     const text = b.at ? String(b.text || '') : al.text + '\n' + String(b.text || '');
     let merged;
-    try { merged = T.merger.mergeList(base, text, { analysis: al }); }
+    try { merged = T.merger.mergeList(base, text, { analysis: al, mapId }); }
     catch (e) { throw new UserError(e.message); }
-    return T.player.timeline(merged.list);
+    return T.player.timeline(merged.list, { mapId });
   }
   return {
     get: {
@@ -96,7 +97,7 @@ module.exports = function (ctx) {
         const mapId = int(q('map'), '地图编号不对'), evId = int(q('ev'), '事件编号不对'), page = int(q('page') || 0, '页码不对');
         const e = ((project.map(mapId) || {}).events || [])[evId];
         need(e && e.pages[page], '这一页不存在');
-        return { title: `${e.name} · 第 ${page + 1} 页`, ...T.player.timeline(e.pages[page].list) };
+        return { title: `${e.name} · 第 ${page + 1} 页`, ...T.player.timeline(e.pages[page].list, { mapId }) };
       },
     },
     post: {

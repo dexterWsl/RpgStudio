@@ -6,27 +6,29 @@
 // 用单独的 <dialog>：新建场景的弹窗开着的时候也能叠在上面播
 // 图：自带的显示图片（左上 / 中心原点）、立绘插件的立绘（位置 0~10，底部居中，入场 / 退场滑进滑出）、视频层插件的视频
 const movie = name => '/api/studio/movie?name=' + enc(name);
-async function playAt(at, title) {
+async function playAt(at, title, opts = {}) {
   const q = at.type === 'ce' ? 'ce=' + at.ce : `map=${at.map}&ev=${at.ev}&page=${at.page || 0}`;
-  try { const tl = await api('play?' + q); playTimeline(tl, title || tl.title); } catch (e) { toast(e.message, true); }
+  try { const tl = await api('play?' + q); playTimeline(tl, title || tl.title, opts); } catch (e) { toast(e.message, true); }
 }
-async function playText(text, at, title) {
-  try { const tl = await api('play', at ? { text, at } : { text }); playTimeline(tl, title); } catch (e) { toast(e.message, true); }
+async function playText(text, at, title, opts = {}) {
+  try { const tl = await api('play', at ? { text, at } : { text }); playTimeline(tl, title, opts); } catch (e) { toast(e.message, true); }
 }
 
-function playTimeline(tl, title) {
+function playTimeline(tl, title, opts = {}) {
   const W = tl.screen.w, H = tl.screen.h;
   const d = document.createElement('dialog');
   d.className = 'playerdlg';
-  d.innerHTML = `<div class="pl-top"><b>预览${title ? '：' + esc(title) : ''}</b><span class="faint">点画面或按空格继续 · Esc 关掉</span><span class="sp"></span>
+  d.innerHTML = `<div class="pl-top"><b>预览${title ? '：' + esc(title) : ''}</b><span class="pl-bgm" hidden></span><span class="faint">点画面或按空格继续 · Esc 关掉</span><span class="sp"></span>
+      <button type="button" class="small pl-editbtn" data-pl="edit" hidden title="关闭预览，直接跳到编辑框里的这一句并平滑定位">✎ 改这句</button>
       <button type="button" class="small" data-pl="restart">从头播</button><button type="button" class="small" data-pl="close">关闭</button></div>
     <div class="pl-wrap"><div class="pl-stage" style="width:${W}px;height:${H}px">
       <div class="pl-pics"></div><div class="pl-tws"></div><div class="pl-fade"></div>
-      <div class="pl-msg" hidden><div class="pl-face" hidden></div><div class="pl-body"><div class="pl-name" hidden></div><div class="pl-text"></div></div><span class="pl-next" aria-hidden="true">▼</span></div>
+      <div class="pl-cues" hidden></div>
+      <div class="pl-msg" hidden><div class="pl-face" hidden></div><div class="pl-body"><div class="pl-name" hidden></div><button type="button" class="pl-voice" hidden title="点击重听这句台词配音"></button><div class="pl-text"></div></div><span class="pl-next" aria-hidden="true">▼</span></div>
       <div class="pl-ask" hidden></div>
       <div class="pl-note" hidden></div>
     </div></div>
-    <div class="pl-bottom faint"><span class="pl-count"></span></div>`;
+    <div class="pl-bottom faint"><span class="pl-hint"></span><span class="sp"></span><span class="pl-count"></span></div>`;
   document.body.appendChild(d);
   const stage = $('.pl-stage', d), wrap = $('.pl-wrap', d);
   const fit = () => {
@@ -37,8 +39,38 @@ function playTimeline(tl, title) {
   fit();
   window.addEventListener('resize', fit);
   const pics = new Map(), tws = new Map();
-  let stack, said, waiting, ended, currentPortrait;
-  const els = { msg: $('.pl-msg', d), face: $('.pl-face', d), name: $('.pl-name', d), text: $('.pl-text', d), ask: $('.pl-ask', d), note: $('.pl-note', d), fade: $('.pl-fade', d), count: $('.pl-count', d), layer: $('.pl-pics', d), twLayer: $('.pl-tws', d) };
+  let stack, said, waiting, ended, currentPortrait, currentSay = null, jumpingToEdit = false;
+  let voice, bgm;
+  const stopAudio = sound => { if (sound) { sound.pause(); sound.removeAttribute('src'); sound.load(); } };
+  const els = {
+    msg: $('.pl-msg', d), face: $('.pl-face', d), name: $('.pl-name', d), voiceBtn: $('.pl-voice', d),
+    text: $('.pl-text', d), ask: $('.pl-ask', d), cues: $('.pl-cues', d), note: $('.pl-note', d),
+    fade: $('.pl-fade', d), bgmTag: $('.pl-bgm', d), editBtn: $('[data-pl="edit"]', d),
+    hint: $('.pl-hint', d), count: $('.pl-count', d), layer: $('.pl-pics', d), twLayer: $('.pl-tws', d),
+  };
+  function playAudio(sub, name, offset = 0) {
+    const sound = new Audio('/api/studio/assets/audio?sub=' + sub + '&name=' + enc(name));
+    sound.loop = sub === 'bgm';
+    sound.volume = 0.9;
+    if (offset) sound.addEventListener('loadedmetadata', () => { sound.currentTime = offset; }, { once: true });
+    sound.play().catch(error => { if (error.name !== 'AbortError' && d.open) note('无法播放音频「' + name + '」'); });
+    return sound;
+  }
+  function setBgm(name, position) {
+    if (bgm && bgm.name === name) return;
+    stopAudio(bgm?.sound);
+    bgm = name ? { name, sound: playAudio('bgm', name, position) } : null;
+    if (els.bgmTag) {
+      els.bgmTag.hidden = !bgm;
+      els.bgmTag.textContent = bgm ? '♪ ' + bgm.name : '';
+    }
+  }
+  function endBgm(scope, name) {
+    const cue = scope[scope.length - 1];
+    if (!cue || (name && cue.name !== name)) return;
+    scope.pop();
+    setBgm(cue.previous?.name, cue.previous?.position);
+  }
   // 立绘插件：位置 0~10 → 坐标（左右各留 bufferX，底边对齐），哪些位置自动镜像
   const B = tl.bust || { ax: 0.5, ay: 1, sx: 100, sy: 100, inverted: [], bufferX: 200, stagger: 0, addY: 0 };
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -175,8 +207,23 @@ function playTimeline(tl, title) {
     el.style.background = `rgba(16,22,40,${(o.op == null ? 192 : o.op) / 255})`;
   }
   let noteTimer = 0;
-  const note = t => { els.note.textContent = t; els.note.hidden = false; clearTimeout(noteTimer); noteTimer = setTimeout(() => { els.note.hidden = true; }, 1400); };
-  function say(s) {
+  const note = t => { els.note.textContent = t; els.note.hidden = false; clearTimeout(noteTimer); noteTimer = setTimeout(() => { els.note.hidden = true; }, 1800); };
+  const renderStepCues = list => {
+    if (!els.cues) return;
+    const recent = list.filter(Boolean).slice(-3);
+    els.cues.hidden = !recent.length;
+    els.cues.innerHTML = recent.map(t => `<span class="pl-cue">${esc(t)}</span>`).join('');
+  };
+  els.voiceBtn.onclick = e => {
+    e.stopPropagation();
+    if (!currentSay?.voice) return;
+    stopAudio(voice);
+    voice = playAudio('se', currentSay.voice);
+  };
+  function say(s, stepCues = []) {
+    currentSay = s;
+    renderStepCues(stepCues);
+    if (s.voice && !s.voiceMissing) voice = playAudio('se', s.voice);
     els.ask.hidden = true;
     els.msg.hidden = false;
     els.msg.className = 'pl-msg bg' + s.bg + ' pos' + s.pos + (s.scroll ? ' scroll' : '');
@@ -187,10 +234,20 @@ function playTimeline(tl, title) {
     }
     els.name.hidden = !s.speaker;
     els.name.textContent = s.speaker || '';
+    els.voiceBtn.hidden = !s.voice;
+    if (s.voice) {
+      els.voiceBtn.classList.toggle('missing', !!s.voiceMissing);
+      els.voiceBtn.textContent = (s.voiceMissing ? '缺配音：' : '♪ 配音：') + s.voice;
+      els.voiceBtn.title = s.voiceMissing ? 'audio/se 下未找到该配音文件' : '点击重听这句配音';
+    }
     if (s.align) { els.text.innerHTML = s.lines.map((l, k) => `<span class="ln ${s.align[k] || 'left'}">${esc(l) || ' '}</span>`).join(''); }
     else els.text.textContent = s.lines.join('\n');
     said++;
-    els.count.textContent = `第 ${said} 句`;
+    const canEdit = !!(opts.onEdit && (s.dlgIndex != null || s.line != null));
+    els.editBtn.hidden = !canEdit;
+    els.hint.textContent = canEdit ? '点右上角「✎ 改这句」可直接跳回编辑框对应行' : '';
+    els.count.textContent = tl.sayTotal ? `第 ${said} / ${tl.sayTotal} 句` : `第 ${said} 句`;
+    if (opts.onStep) opts.onStep(s);
   }
   // conds[i] = { lock, hide }：这个选项要满足什么才能选 / 才出现（预览不知道游戏进度，照样能点，只是标出来）
   function ask(question, options, onPick, conds = []) {
@@ -205,8 +262,12 @@ function playTimeline(tl, title) {
     waiting = true;
     $$('[data-ask]', els.ask).forEach(b => b.onclick = e => { e.stopPropagation(); els.ask.hidden = true; waiting = false; onPick(Number(b.dataset.ask)); stage.focus(); next(); });
   }
-  function finish() {
+  function finish(stepCues = []) {
     ended = true;
+    currentSay = null;
+    els.editBtn.hidden = true;
+    els.hint.textContent = '';
+    renderStepCues(stepCues);
     els.msg.hidden = true;
     els.ask.innerHTML = `<div class="pl-q">播完了（${said} 句）</div><button type="button" data-end="restart">从头播</button><button type="button" data-end="close">关闭</button>`;
     els.ask.hidden = false;
@@ -216,11 +277,17 @@ function playTimeline(tl, title) {
   // 往下走：不用等的（图、等待、淡入淡出……）一口气做完，停在下一句台词 / 选项上
   function next() {
     if (waiting || ended) return;
+    stopAudio(voice); voice = null;
+    const stepCues = [];
     while (stack.length) {
       const top = stack[stack.length - 1];
-      if (top.i >= top.steps.length) { stack.pop(); continue; }
+      if (top.i >= top.steps.length) {
+        stack.pop();
+        if (stack[stack.length - 1]?.bgm !== top.bgm) while (top.bgm.length) endBgm(top.bgm);
+        continue;
+      }
       const s = top.steps[top.i++];
-      if (s.t === 'say') { say(s); return; }
+      if (s.t === 'say') { say(s, stepCues); return; }
       if (s.t === 'pic') showPic(s);
       else if (s.t === 'layeredCue') cuePortrait(s);
       else if (s.t === 'swap') swapPic(s);
@@ -228,25 +295,36 @@ function playTimeline(tl, title) {
       else if (s.t === 'erase') erasePic(s);
       else if (s.t === 'textwin') textWin(s);
       else if (s.t === 'fade') els.fade.classList.toggle('on', !!s.out);
-      else if (s.t === 'note') note(s.text);
-      else if (s.t === 'call') stack.push({ steps: s.steps, i: 0 });
+      else if (s.t === 'note') stepCues.push(s.text);
+      else if (s.t === 'sceneBgm') {
+        if (s.ending) endBgm(top.bgm, s.name);
+        else {
+          top.bgm.push({ name: s.name, previous: bgm && { name: bgm.name, position: bgm.sound.currentTime } });
+          setBgm(s.name);
+        }
+      }
+      else if (s.t === 'call') stack.push({ steps: s.steps, i: 0, bgm: [] });
       else if (s.t === 'choice') {
-        const opts = [...s.options, ...(s.cancel ? ['（按取消）'] : [])];
-        ask('', opts, k => { const b = k < s.options.length ? s.branches[k] : s.cancel; if (b && b.length) stack.push({ steps: b, i: 0 }); }, s.conds || []);
+        renderStepCues(stepCues);
+        const choiceOpts = [...s.options, ...(s.cancel ? ['（按取消）'] : [])];
+        ask('', choiceOpts, k => { const b = k < s.options.length ? s.branches[k] : s.cancel; if (b && b.length) stack.push({ steps: b, i: 0, bgm: top.bgm }); }, s.conds || []);
         return;
       } else if (s.t === 'if') {
-        ask('如果 ' + s.cond + '？', ['成立', '不成立'], k => { const b = k === 0 ? s.yes : s.no; if (b && b.length) stack.push({ steps: b, i: 0 }); });
+        renderStepCues(stepCues);
+        ask('如果 ' + s.cond + '？', ['成立', '不成立'], k => { const b = k === 0 ? s.yes : s.no; if (b && b.length) stack.push({ steps: b, i: 0, bgm: top.bgm }); });
         return;
       }
     }
-    finish();
+    finish(stepCues);
   }
   function start() {
+    setBgm();
     els.layer.innerHTML = ''; els.twLayer.innerHTML = '';
     pics.clear(); tws.clear();
     els.fade.classList.remove('on');
-    els.msg.hidden = true; els.ask.hidden = true;
-    stack = [{ steps: tl.steps, i: 0 }]; said = 0; waiting = false; ended = false;
+    renderStepCues([]);
+    els.msg.hidden = true; els.ask.hidden = true; els.editBtn.hidden = true;
+    stack = [{ steps: tl.steps, i: 0, bgm: [] }]; said = 0; waiting = false; ended = false; currentSay = null;
     next();
   }
   stage.tabIndex = -1;
@@ -254,9 +332,22 @@ function playTimeline(tl, title) {
   // 空格 / 回车往下走（焦点在哪都行，只要播放器开着；焦点在按钮上时还是按那个按钮）
   const onKey = e => { if (!d.open || !(e.key === ' ' || e.key === 'Enter') || (e.target.closest && e.target.closest('button'))) return; e.preventDefault(); next(); };
   document.addEventListener('keydown', onKey);
+  els.editBtn.onclick = () => {
+    if (!currentSay || !opts.onEdit) return;
+    const targetSay = currentSay;
+    jumpingToEdit = true;
+    d.close();
+    opts.onEdit(targetSay);
+  };
   $('[data-pl="restart"]', d).onclick = () => start();
   $('[data-pl="close"]', d).onclick = () => d.close();
-  d.addEventListener('close', () => { window.removeEventListener('resize', fit); document.removeEventListener('keydown', onKey); d.remove(); });
+  d.addEventListener('close', () => {
+    stopAudio(voice); setBgm();
+    window.removeEventListener('resize', fit);
+    document.removeEventListener('keydown', onKey);
+    d.remove();
+    if (!jumpingToEdit && opts.onClose) opts.onClose();
+  });
   d.showModal();
   stage.focus();
   if (!tl.steps.length) { els.ask.innerHTML = '<div class="pl-q">这一页没有台词和图片可以播</div>'; els.ask.hidden = false; ended = true; return; }
@@ -266,7 +357,8 @@ function playTimeline(tl, title) {
 // 一列「分镜」：每句台词、每张图、每个选项（新建场景时边写边看）
 function storyboardHtml(steps, depth = 0) {
   const row = s => {
-    if (s.t === 'say') return `<div class="sb-say">${s.speaker ? `<b>${esc(s.speaker)}</b>` : '<b class="faint">旁白</b>'}<span>${esc(s.lines.join('\n'))}</span></div>`;
+    if (s.t === 'say') return `<div class="sb-say">${s.speaker ? `<b>${esc(s.speaker)}</b>` : '<b class="faint">旁白</b>'}<span>${esc(s.lines.join('\n'))}${s.voice ? ` <small class="dim">配音 · ${esc(s.voice)}</small>` : ''}</span></div>`;
+    if (s.t === 'sceneBgm') return `<div class="sb-ev">${s.ending ? '结束场景音乐' : '场景音乐'} ${esc(s.name)}</div>`;
     if (s.t === 'pic' && s.video) return s.missing ? `<div class="sb-pic bad"><span>找不到视频：${esc(s.name)}</span></div>` : `<div class="sb-ev">播放视频 ${esc(s.name)}</div>`;
     if (s.t === 'pic' && s.portrait) return `<div class="sb-ev">显示分层立绘 ${esc(s.name)} · ${esc(RpgStudioLayered.actions[s.portrait.action] || s.portrait.action)}</div>`;
     if (s.t === 'layeredCue') return `<div class="sb-ev">${esc(s.text)}</div>`;

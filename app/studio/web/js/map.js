@@ -1,11 +1,21 @@
 'use strict';
-// 地图：渲染（照 MZ 引擎）、事件、图块、区域、高低差和天气
+// 地图：渲染（照 MZ 引擎）、事件、图块、区域、通行、高低差和天气
 const TM = window.Tilemap;
 const FX = window.RpgStudioMapEffects;
-const HEIGHT_LAYER = 6; // 编辑器临时层，保存时和 RPG Maker 的六层图块分开
+// 编辑器临时层，保存时和 RPG Maker 的六层图块分开。
+const HEIGHT_LAYER = 6;
+const PASSAGE_LAYER = 7;
+const TILE_LAYERS = [3, 2, 1, 0];
+const ALL_TILE_LAYERS = 0b1111;
+const PASSAGE_BRUSHES = {
+  [FX.PASSAGE.OPEN]: { label: '可走', mark: '○', color: '#54dea2', fill: 'rgba(27, 186, 122, .33)' },
+  [FX.PASSAGE.BLOCKED]: { label: '禁行', mark: '×', color: '#ff8990', fill: 'rgba(227, 67, 79, .43)' },
+  [FX.PASSAGE.DEFAULT]: { label: '按图块', mark: '·', color: 'var(--ink2)' },
+};
 const STAIRS = [[0, '清除'], [8, '↑'], [6, '→'], [2, '↓'], [4, '←']];
 const STAIR_LABELS = { 0: '无', 8: '向上', 6: '向右', 2: '向下', 4: '向左' };
 const WEATHER_LABELS = { inherit: '沿用当前天气', none: '无天气效果', rain: '雨', storm: '暴雨', snow: '雪' };
+const LIGHT_LABELS = { circle: '圆形', flashlight: '扇形（手电筒）' };
 const charCache = new Map();
 function loadSheet(name) {
   if (!charCache.has(name)) charCache.set(name, new Promise(res => { const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = img('characters', name); }));
@@ -14,8 +24,17 @@ function loadSheet(name) {
 const tileImgCache = new Map();
 const loadTileSheet = name => {
   if (!name) return Promise.resolve(null);
-  if (!tileImgCache.has(name)) tileImgCache.set(name, new Promise(res => { const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = img('tilesets', name); }));
-  return tileImgCache.get(name);
+  const url = img('tilesets', name);
+  if (!tileImgCache.has(url)) {
+    tileImgCache.set(url, fetch(url).then(response => {
+      if (!response.ok) throw new Error('图块图不存在');
+      return response.blob();
+    }).then(blob => createImageBitmap(blob)).catch(() => {
+      tileImgCache.delete(url);
+      return null;
+    }));
+  }
+  return tileImgCache.get(url);
 };
 const ZOOMS = [8, 12, 16, 20, 24, 32, 40, 48, 64, 96];
 const regionColor = r => `hsla(${(r * 47) % 360},78%,56%,.45)`;
@@ -36,28 +55,42 @@ let ME = null;   // 当前打开的地图编辑状态
 // opts.embed：嵌在别的页面里（剧情进度的「选天 → 选地图」）：只有地图和缩放，点事件 / 空格子交给 opts.onEvent(e, page) / opts.onEmpty(p)
 async function viewMap(main, id, mode, opts = {}) {
   const embed = opts.embed ? opts : null;
+  const previous = opts.preserveView && ME?.id === id && !ME.embed ? ME : null;
   if (!embed) revealMap(id);
   main.innerHTML = '<div class="loading">正在读取地图…</div>';
-  const [m, tiles] = await Promise.all([api('map?id=' + id), api('maptiles?id=' + id)]);
+  const [m, tiles, sets] = await Promise.all([
+    api('map?id=' + id), api('maptiles?id=' + id),
+    embed ? null : api('tilesets').catch(() => null),
+  ]);
+  m.weather ??= FX.readWeather('');
   const names = (tiles.tileset && tiles.tileset.names) || [];
+  const parallaxName = tiles.parallax?.name || m.parallax;
   const [sheets, plx] = await Promise.all([
     Promise.all(names.map(loadTileSheet)),
-    tiles.parallax && tiles.parallax.show && tiles.parallax.name ? new Promise(r => { const im = new Image(); im.onload = () => r(im); im.onerror = () => r(null); im.src = img('parallaxes', tiles.parallax.name); }) : null,
+    parallaxName && (!embed || tiles.parallax?.show) ? new Promise(r => { const im = new Image(); im.onload = () => r(im); im.onerror = () => r(null); im.src = img('parallaxes', parallaxName); }) : null,
   ]);
   const w = m.width, h = m.height;
-  const data = tiles.data.slice(0, w * h * 6);
+  const data = (tiles.data || []).slice(0, w * h * 6);
   while (data.length < w * h * 6) data.push(0);
-  const terrain = tiles.terrain.length ? tiles.terrain : new Array(w * h).fill(0);
+  const terrain = tiles.terrain?.length ? tiles.terrain : new Array(w * h).fill(0);
+  // 本地服务重启前可能仍返回旧版地图数据。
+  const hasPassage = Array.isArray(tiles.passage);
+  const hasLights = Array.isArray(tiles.lights);
+  const passage = tiles.passage?.length ? tiles.passage : new Array(w * h).fill(FX.PASSAGE.DEFAULT);
   ME = {
-    id, m, w, h, data: data.concat(terrain), sheets, hash: tiles.hash, missing: tiles.missing || [], tileset: tiles.tileset, scrollType: tiles.scrollType, resizeLimit: tiles.resizeLimit,
+    id, m, w, h, data: data.concat(terrain, passage), sheets, hash: tiles.hash, missing: tiles.missing || [], tileset: tiles.tileset, scrollType: tiles.scrollType, resizeLimit: tiles.resizeLimit,
     flags: (tiles.tileset && tiles.tileset.flags) || [],
     hasTiles: sheets.some(Boolean),
-    mode: ['tiles', 'regions', 'height'].includes(mode) ? mode : 'events',
-    tool: 'pen', layer: -1, region: 1, heightValue: 1, stair: 8, heightBrush: 'level', tab: null,
-    sel: { w: 1, h: 1, ids: [[0]] }, selRect: null,
+    layerNames: FX.readLayerNames({ rpgStudioLayerNames: tiles.layerNames || m.layerNames }),
+    hasPassage, hasLights, lights: tiles.lights || [], lightRanges: tiles.lightRanges === true, lightSelected: null, lightPreviewDirection: 6,
+    hasParallax: !!plx, showParallax: !!plx && (previous?.showParallax ?? true), bannerTimer: 0,
+    mode: ['tiles', 'regions', 'passage', 'height', 'lights'].includes(mode) ? mode : 'events',
+    tool: 'pen', layer: previous?.layer ?? 0, visibleLayers: previous?.visibleLayers ?? ALL_TILE_LAYERS,
+    region: 1, passage: FX.PASSAGE.OPEN, heightValue: 1, stair: 8, heightBrush: 'level', tab: previous?.tab ?? null,
+    sel: { w: 1, h: 1, ids: [[null]] }, selRect: null,
     undo: [], redo: [], seq: 0, savedTop: 0,
     C: Math.max(8, Math.min(48, Math.floor(4096 / Math.max(w, h)))),
-    D: 0, grid: false, embed,
+    D: previous?.D || 0, grid: false, embed,
   };
   if (embed) ME.mode = 'events';
   try { ME.grid = localStorage.getItem('studio.grid') === '1'; } catch { }
@@ -79,7 +112,7 @@ async function viewMap(main, id, mode, opts = {}) {
     <div class="titlebar"><h1><span class="id num">地图 ${m.id}</span>${esc(m.name)}</h1>${m.displayName ? `<span class="tag">显示名：${esc(m.displayName)}</span>` : ''}
       <span class="sp"></span>
       <button class="small" id="mapPlay" title="跳过标题，直接从这张地图开始（开始地图就站在开始位置，别的地图找一格能站的）">▶ 在这里试玩</button>
-      <button class="small" id="mapWeather">天气与照明</button>
+      <button class="small" id="mapWeather">天气</button>
       <button class="small" id="mapEnemies">敌人设置</button>
       <button class="small" id="mapResize">调整尺寸</button>
       <button class="small" id="mapProps">地图属性</button>
@@ -87,10 +120,12 @@ async function viewMap(main, id, mode, opts = {}) {
     </div>
     <div class="meta"><span class="num">${w} × ${h}</span><span>${esc(m.tileset)}</span>${m.bgm ? `<span>BGM：${esc(m.bgm)}</span>` : ''}${m.parallax ? `<span>远景：${esc(m.parallax)}</span>` : ''}<span id="mapWeatherLabel" ${m.weather.type === 'inherit' ? 'hidden' : ''}>进图天气：${WEATHER_LABELS[m.weather.type]}</span><span>${m.events.length} 个事件</span></div>
     ${ME.missing.length ? `<div class="warnline">图块集里有 ${ME.missing.length} 张图在 img/tilesets 里找不到：${ME.missing.map(esc).join('、')}。用到它们的格子会是空的。</div>` : ''}
-    ${!ME.hasTiles ? `<div class="warnline">这张地图的图块集没有可用的图片。</div>` : ''}
+    ${parallaxName && !plx ? `<div class="warnline">无法加载远景图「${esc(parallaxName)}」。可以在「地图属性」中重新选择。</div>` : ''}
+    ${!ME.hasTiles && !plx ? `<div class="warnline">这张地图的图块集没有可用的图片。</div>` : ''}
     <div class="maptop">
       <div class="seg" id="mmode" role="tablist">
-        <button data-mode="events">事件</button><button data-mode="tiles" ${ME.hasTiles ? '' : 'disabled'}>图块</button><button data-mode="regions">区域</button><button data-mode="height">高低差</button>
+        <button data-mode="events">事件</button><button data-mode="tiles" ${ME.hasTiles ? '' : 'disabled'}>图块</button><button data-mode="passage" ${hasPassage ? '' : 'disabled title="重启 rpgStudio 后即可编辑通行"'}>通行</button><button data-mode="regions">区域</button><button data-mode="height">高低差</button>
+        <button data-mode="lights" ${hasLights ? '' : 'disabled title="重启 rpgStudio 后即可编辑光源"'}>光源</button>
       </div>
       <span class="dim" id="modeHint"></span>
       <span class="stagenote" id="stageNote" hidden></span>
@@ -101,17 +136,24 @@ async function viewMap(main, id, mode, opts = {}) {
     <div class="tools" id="tools"></div>
     <div class="mapedit" id="mapedit">
       <div>
-        <div class="board ${S.labels ? 'labels' : ''} ${ME.hasTiles ? 'tiled' : ''}" id="board">
-          <div class="stage" id="stage">
-            <canvas id="cvBase"></canvas><canvas id="cvOver"></canvas>
-            <div class="hit" id="hit"></div>
-            <div class="evlayer" id="evlayer"></div>
-            <div class="cursorbox hidden" id="cbox"></div>
+        <div class="board-wrap">
+          <div class="board-banner" id="boardBanner" hidden role="status" aria-live="polite"></div>
+          <div class="board ${S.labels ? 'labels' : ''} ${ME.hasTiles ? 'tiled' : ''}" id="board">
+            <div class="stage" id="stage">
+              <canvas id="cvBase"></canvas><canvas id="cvOver"></canvas>
+              <div class="hit" id="hit"></div>
+              <div class="evlayer" id="evlayer"></div>
+              <div class="cursorbox hidden" id="cbox"></div>
+            </div>
           </div>
         </div>
         <div class="status" id="status"></div>
       </div>
-      <aside class="palette hidden" id="palette" aria-label="图块"></aside>
+      <aside class="map-sidebar" id="mapSidebar" aria-label="地图绘制">
+        ${mapTilesetControl(sets?.tilesets || [], Number(m.props.tilesetId) || 0, tiles.tileset)}
+        ${ME.hasTiles || ME.hasParallax ? mapLayerPanel() : ''}
+        <div class="palette hidden" id="palette" aria-label="调色板"></div>
+      </aside>
     </div>
     <div id="evTableBox" style="margin-top:14px"></div>
   </div>`;
@@ -127,7 +169,162 @@ async function viewMap(main, id, mode, opts = {}) {
   $('#mapCopy').onclick = () => copyMap();
   $('#mapDel').onclick = () => deleteMap();
   $$('#mmode button').forEach(b => b.onclick = () => setMapMode(b.dataset.mode));
+  const tilesetSelect = $('#mapTileset');
+  tilesetSelect.onchange = () => switchMapTileset(tilesetSelect);
+  bindMapLayers();
   await mountBoard(plx, w, h);
+}
+const meLayerShort = z => ME?.layerNames?.[z] ? `第 ${z + 1} 层「${ME.layerNames[z]}」` : `第 ${z + 1} 层`;
+function showBoardBanner(msg = '') {
+  const el = $('#boardBanner');
+  if (!el || !ME || ME.embed) return;
+  clearTimeout(ME.bannerTimer);
+  const pinnedText = () => (ME.hasParallax && ME.showParallax && !ME.visibleLayers)
+    ? '只看远景 · 已暂时隐藏图块层（再点一次或点「显示全部」恢复）' : '';
+  const applyPinned = () => {
+    const p = pinnedText();
+    el.hidden = !p;
+    el.classList.toggle('pinned', !!p);
+    el.textContent = p;
+  };
+  if (!msg) { applyPinned(); return; }
+  el.textContent = msg;
+  el.classList.toggle('pinned', !!pinnedText() && msg === pinnedText());
+  el.hidden = false;
+  ME.bannerTimer = setTimeout(() => { if (el.isConnected) applyPinned(); }, 2200);
+}
+async function renameMapLayer(z) {
+  if (!ME || !(z >= 0 && z < 4)) return;
+  const cur = ME.layerNames[z] || '';
+  const next = await promptDialog(
+    `第 ${z + 1} 层备注名称`,
+    '起个好记的名字（例如：墙体地面、雨夜血迹、机关层；留空恢复默认）',
+    cur
+  );
+  if (next === null || next === undefined) return;
+  const copy = ME.layerNames.slice();
+  copy[z] = next;
+  try {
+    const r = await api('map/layers', { map: ME.id, layerNames: copy });
+    ME.layerNames = FX.normalizeLayerNames(r.layerNames);
+    if (ME.m) ME.m.layerNames = ME.layerNames.slice();
+    syncMapLayers();
+    if (ME.mode === 'lights') drawPalette();
+    showBoardBanner(ME.layerNames[z] ? `已将第 ${z + 1} 层命名为「${ME.layerNames[z]}」` : `已恢复第 ${z + 1} 层默认名称`);
+  } catch (e) { toast(e.message, true); }
+}
+function mapLayerPanel() {
+  return `<section class="map-layers" id="mapLayers" aria-labelledby="mapLayersLabel">
+    <div class="map-layers-head">
+      <h2 id="mapLayersLabel">图层</h2><button type="button" class="quiet small hidden" id="showMapLayers">显示全部</button>
+      ${ME.hasTiles ? '<button type="button" class="quiet small" data-layer="-1" aria-pressed="false" title="使用原来的自动分层规则">自动分层</button>' : ''}
+    </div>
+    ${ME.hasTiles ? TILE_LAYERS.map(z => `<div class="map-layer-row">
+      <button type="button" data-layer="${z}" aria-pressed="false" title="切换到第 ${z + 1} 层（双击可改备注名）"><span class="layer-num">第 ${z + 1} 层</span><span class="layer-note" data-layer-note="${z}">${esc(ME.layerNames[z] || '')}</span></button>
+      <button type="button" class="quiet small layer-rename" data-layer-rename="${z}" title="给第 ${z + 1} 层写备注名">改名</button>
+      <button type="button" class="quiet small" data-layer-visible="${z}" aria-label="显示第 ${z + 1} 层" aria-pressed="true">隐藏</button>
+    </div>`).join('') : ''}
+    ${ME.hasParallax ? `<div class="map-layer-row map-parallax-row">
+      <span class="parallax-label">远景${ME.m.parallax ? `<small class="layer-note">${esc(ME.m.parallax)}</small>` : ''}</span>
+      ${ME.hasTiles ? '<button type="button" class="quiet small" id="mapParallaxOnly" aria-pressed="false" title="显示远景并隐藏上面的图块层">只看远景</button>' : ''}
+      <button type="button" class="quiet small" id="mapParallaxVisible" aria-label="显示远景" aria-pressed="true">隐藏</button>
+    </div>` : ''}
+  </section>`;
+}
+const layerVisible = z => !!(ME.visibleLayers & (1 << z));
+const mapLayerText = () => !ME.visibleLayers ? '未显示图层' : ME.layer < 0 ? '自动分层' : '正在编辑 ' + FX.layerLabel(ME.layer + 1, ME.layerNames);
+function nextVisibleLayer(layer) {
+  for (let z = layer + 1; z < 4; z++) if (layerVisible(z)) return z;
+  return TILE_LAYERS.find(layerVisible) ?? layer;
+}
+function syncMapLayers() {
+  const panel = $('#mapLayers');
+  if (!panel) return;
+  const allVisible = ME.visibleLayers === ALL_TILE_LAYERS;
+  const auto = $('[data-layer="-1"]', panel);
+  if (auto) {
+    auto.disabled = !allVisible;
+    auto.title = allVisible ? '使用原来的自动分层规则' : '显示全部图块层后可使用自动分层';
+  }
+  $$('[data-layer]', panel).forEach(button => {
+    const z = Number(button.dataset.layer);
+    button.setAttribute('aria-pressed', ME.mode === 'tiles' && !!ME.visibleLayers && z === ME.layer);
+    if (z >= 0) {
+      const noteEl = $('[data-layer-note]', button);
+      if (noteEl) noteEl.textContent = ME.layerNames[z] || '';
+      button.title = FX.layerLabel(z + 1, ME.layerNames) + '（双击可改备注名）';
+    }
+  });
+  $$('[data-layer-visible]', panel).forEach(button => {
+    const z = Number(button.dataset.layerVisible);
+    const visible = layerVisible(z);
+    button.setAttribute('aria-pressed', visible);
+    button.textContent = visible ? '隐藏' : '显示';
+  });
+  const parallax = $('#mapParallaxVisible', panel);
+  if (parallax) {
+    parallax.setAttribute('aria-pressed', ME.showParallax);
+    parallax.textContent = ME.showParallax ? '隐藏' : '显示';
+  }
+  const parallaxOnly = $('#mapParallaxOnly', panel);
+  if (parallaxOnly) parallaxOnly.setAttribute('aria-pressed', ME.hasParallax && ME.showParallax && !ME.visibleLayers);
+  $('#showMapLayers').classList.toggle('hidden', allVisible && (!parallax || ME.showParallax));
+  const label = $('#mapEditingLayer');
+  if (label) label.textContent = mapLayerText();
+}
+function bindMapLayers() {
+  const panel = $('#mapLayers');
+  if (!panel) return;
+  $$('[data-layer]', panel).forEach(button => {
+    const layer = Number(button.dataset.layer);
+    button.onclick = () => {
+      const reveal = layer >= 0 && !layerVisible(layer);
+      if (reveal) ME.visibleLayers |= 1 << layer;
+      ME.layer = layer;
+      if (ME.mode !== 'tiles') setMapMode('tiles');
+      else syncMapLayers();
+      if (reveal) { drawAllCells(); showBoardBanner(meLayerShort(layer) + ' 已显示并切为当前编辑层'); }
+    };
+    if (layer >= 0) button.ondblclick = e => { e.preventDefault(); renameMapLayer(layer); };
+  });
+  $$('[data-layer-rename]', panel).forEach(button => button.onclick = () => renameMapLayer(Number(button.dataset.layerRename)));
+  $$('[data-layer-visible]', panel).forEach(button => button.onclick = () => {
+    const layer = Number(button.dataset.layerVisible);
+    const wasVisible = layerVisible(layer);
+    ME.visibleLayers ^= 1 << layer;
+    if (wasVisible && (ME.layer === layer || ME.layer < 0)) ME.layer = nextVisibleLayer(layer);
+    if (!wasVisible && (!layerVisible(ME.layer) || layer > ME.layer)) ME.layer = layer;
+    syncMapLayers();
+    drawAllCells();
+    showBoardBanner(meLayerShort(layer) + (layerVisible(layer) ? ' 已显示' : ' 已隐藏'));
+  });
+  $('#mapParallaxVisible', panel)?.addEventListener('click', () => {
+    ME.showParallax = !ME.showParallax;
+    syncMapLayers();
+    drawAllCells();
+    showBoardBanner(ME.showParallax ? '远景底图已显示' : '远景底图已隐藏');
+  });
+  $('#mapParallaxOnly', panel)?.addEventListener('click', () => {
+    if (ME.showParallax && !ME.visibleLayers) {
+      ME.visibleLayers = ALL_TILE_LAYERS;
+      syncMapLayers();
+      drawAllCells();
+      showBoardBanner('已恢复显示全部图块层');
+      return;
+    }
+    ME.showParallax = true;
+    ME.visibleLayers = 0;
+    syncMapLayers();
+    drawAllCells();
+    showBoardBanner('只看远景 · 已暂时隐藏图块层（再点一次或点「显示全部」恢复）');
+  });
+  $('#showMapLayers').onclick = () => {
+    ME.visibleLayers = ALL_TILE_LAYERS;
+    ME.showParallax = ME.hasParallax;
+    syncMapLayers();
+    drawAllCells();
+    showBoardBanner('已恢复显示全部图层');
+  };
 }
 // 画布、事件层、缩放：独立页面和嵌入用同一套
 async function mountBoard(plx, w, h) {
@@ -136,7 +333,7 @@ async function mountBoard(plx, w, h) {
   ME.ctx = cv.getContext('2d'); ME.octx = ov.getContext('2d');
   ME.ctx.imageSmoothingEnabled = false;
   if (plx) {
-    // 远景（地图属性里勾了「在编辑器里显示」）：从地图左上角开始平铺，和 RPG Maker 编辑器一样
+    // 远景从地图左上角开始平铺，方便沿底图上的道路和边界刷格子。
     ME.plxPattern = ME.ctx.createPattern(plx, 'repeat');
     const k = ME.C / 48;
     if (k !== 1 && ME.plxPattern.setTransform) ME.plxPattern.setTransform(new DOMMatrix([k, 0, 0, k, 0, 0]));
@@ -149,12 +346,13 @@ async function mountBoard(plx, w, h) {
   const board = $('#board');
   if (!board) return;   // 等进度的时候已经换到别的页面了
   const fit = Math.floor(Math.min((board.clientWidth - 4) / w, (board.clientHeight - 4) / h));
-  setZoom(Math.max(8, Math.min(48, fit)));
+  setZoom(ME.D || Math.max(8, Math.min(48, fit)));
 }
 
 // ---------- 画 ----------
 const idx = (z, x, y) => (z * ME.h + y) * ME.w + x;
 const heightCell = (x, y) => ME.data[idx(HEIGHT_LAYER, x, y)];
+const passageCell = (x, y) => ME.data[idx(PASSAGE_LAYER, x, y)];
 const heightColor = (level, alpha) => level ? `hsla(${205 - level * 17}, 85%, 55%, ${alpha})` : `rgba(128, 152, 181, ${alpha})`;
 const HEIGHT_EDGES = [[8, 0, -1], [6, 1, 0], [2, 0, 1], [4, -1, 0]];
 function heightNeighbor(x, y) {
@@ -166,10 +364,11 @@ function heightNeighbor(x, y) {
 function drawCell(x, y) {
   const { ctx, C } = ME;
   const dx = x * C, dy = y * C;
+  const pattern = ME.showParallax && ME.plxPattern;
   ctx.fillStyle = '#000'; ctx.fillRect(dx, dy, C, C);
-  if (ME.plxPattern) { ctx.fillStyle = ME.plxPattern; ctx.fillRect(dx, dy, C, C); }
-  if (!ME.hasTiles) { if (!ME.plxPattern) { ctx.fillStyle = '#10151c'; ctx.fillRect(dx + 1, dy + 1, C - 2, C - 2); } return; }
-  TM.drawSpot(ctx, ME.sheets, ME.flags, ME.data, ME.w, ME.h, x, y, dx, dy, C);
+  if (pattern) { ctx.fillStyle = pattern; ctx.fillRect(dx, dy, C, C); }
+  if (!ME.hasTiles) { if (!pattern) { ctx.fillStyle = '#10151c'; ctx.fillRect(dx + 1, dy + 1, C - 2, C - 2); } return; }
+  if (ME.visibleLayers) TM.drawSpot(ctx, ME.sheets, ME.flags, ME.data, ME.w, ME.h, x, y, dx, dy, C, ME.visibleLayers);
 }
 function drawOverCell(x, y) {
   const { octx: o, C } = ME;
@@ -180,6 +379,19 @@ function drawOverCell(x, y) {
     if (r) {
       o.fillStyle = regionColor(r); o.fillRect(dx, dy, C, C);
       if (C >= 24) { o.fillStyle = '#fff'; o.font = `600 ${Math.round(C * 0.38)}px sans-serif`; o.textAlign = 'center'; o.textBaseline = 'middle'; o.fillText(String(r), dx + C / 2, dy + C / 2 + 1); }
+    }
+  }
+  if (ME.mode === 'passage') {
+    const brush = PASSAGE_BRUSHES[passageCell(x, y)];
+    if (brush.fill) {
+      o.fillStyle = brush.fill;
+      o.fillRect(dx, dy, C, C);
+      if (C >= 24) {
+        o.fillStyle = brush.color;
+        o.font = `700 ${Math.round(C * .38)}px sans-serif`;
+        o.textAlign = 'center'; o.textBaseline = 'middle';
+        o.fillText(brush.mark, dx + C / 2, dy + C / 2);
+      }
     }
   }
   if (ME.mode === 'height') {
@@ -203,15 +415,55 @@ function drawOverCell(x, y) {
       o.fillText(`${level}${stair ? STAIRS.find(s => s[0] === stair)[1] : ''}`, dx + C / 2, dy + C / 2 + 1);
     }
   }
-  if (ME.grid || ME.mode === 'regions' || ME.mode === 'height' || !ME.hasTiles) { o.strokeStyle = 'rgba(255,255,255,.12)'; o.lineWidth = 1; o.strokeRect(dx + 0.5, dy + 0.5, C - 1, C - 1); }
+  if (ME.grid || ME.mode === 'regions' || ME.mode === 'passage' || ME.mode === 'height' || !ME.hasTiles) { o.strokeStyle = 'rgba(255,255,255,.12)'; o.lineWidth = 1; o.strokeRect(dx + 0.5, dy + 0.5, C - 1, C - 1); }
 }
 function drawAllCells() { for (let y = 0; y < ME.h; y++) for (let x = 0; x < ME.w; x++) drawCell(x, y); drawOverlay(); }
-function drawOverlay() { ME.octx.clearRect(0, 0, ME.w * ME.C, ME.h * ME.C); for (let y = 0; y < ME.h; y++) for (let x = 0; x < ME.w; x++) drawOverCell(x, y); }
+function drawOverlay(lightDraft) {
+  ME.octx.clearRect(0, 0, ME.w * ME.C, ME.h * ME.C);
+  if (ME.mode === 'lights') {
+    if (ME.grid || !ME.hasTiles) {
+      const { octx: ctx, C, w, h } = ME;
+      ctx.beginPath();
+      for (let x = 0; x <= w; x++) { ctx.moveTo(x * C + .5, 0); ctx.lineTo(x * C + .5, h * C); }
+      for (let y = 0; y <= h; y++) { ctx.moveTo(0, y * C + .5); ctx.lineTo(w * C, y * C + .5); }
+      ctx.strokeStyle = 'rgba(255,255,255,.12)'; ctx.lineWidth = 1; ctx.stroke();
+    }
+    drawMapLights(lightDraft);
+    return;
+  }
+  for (let y = 0; y < ME.h; y++) for (let x = 0; x < ME.w; x++) drawOverCell(x, y);
+}
+function drawMapLights(draft) {
+  const { octx: ctx, C } = ME;
+  const lights = ME.lights.filter(light => light.target === 'tile' && (!light.layer || layerVisible(light.layer - 1)));
+  const selected = draft || ME.lights.find(light => FX.lightKey(light) === ME.lightSelected);
+  if (selected && (!selected.layer || layerVisible(selected.layer - 1))) {
+    const start = S.project.start;
+    const follow = selected.target === 'player';
+    const position = follow ? (start?.map === ME.id && inMap(start) ? start : { x: Math.floor(ME.w / 2), y: Math.floor(ME.h / 2) }) : selected;
+    const direction = follow ? ME.lightPreviewDirection : selected.direction;
+    FX.lightShape(ctx, (position.x + .5) * C, (position.y + .5) * C, selected.radius * C, selected.mode, direction, selected.angle);
+    ctx.fillStyle = `rgba(255,205,100,${selected.enabled ? .08 + .12 * selected.brightness / 100 : .06})`;
+    ctx.strokeStyle = '#dfb36b'; ctx.lineWidth = 1;
+    ctx.fill(); ctx.stroke();
+  }
+  for (const light of lights) {
+    const x = (light.x + .5) * C, y = (light.y + .5) * C;
+    ctx.beginPath(); ctx.arc(x, y, C * .22, 0, Math.PI * 2);
+    ctx.fillStyle = light.enabled ? '#ffd180' : '#545461';
+    ctx.strokeStyle = FX.lightKey(light) === ME.lightSelected ? '#fff' : '#181a22';
+    ctx.lineWidth = Math.max(1, C / 24); ctx.fill(); ctx.stroke();
+  }
+}
 function redrawIdx(list) {
   const n = ME.w * ME.h, done = new Set();
   const one = c => { if (done.has(c)) return; done.add(c); const x = c % ME.w, y = Math.floor(c / ME.w); drawCell(x, y); drawOverCell(x, y); };
   for (const i of list) {
     const c = i % n;
+    if (i >= PASSAGE_LAYER * n) {
+      if (ME.mode === 'passage' && !done.has(c)) { done.add(c); drawOverCell(c % ME.w, Math.floor(c / ME.w)); }
+      continue;
+    }
     one(c);
     if (c + ME.w < n) one(c + ME.w);
     if (ME.mode !== 'height') continue;
@@ -354,21 +606,32 @@ function bindEventDrag(b, e) {
 
 // ---------- 模式 / 工具栏 ----------
 function setMapMode(mode, first) {
-  if (mode === 'tiles' && !ME.hasTiles) mode = 'events';
+  if ((mode === 'tiles' && !ME.hasTiles) || (mode === 'passage' && !ME.hasPassage) || (mode === 'lights' && !ME.hasLights)) mode = 'events';
   ME.mode = mode;
   const h = `#/map/${ME.id}` + (mode === 'events' ? '' : '/' + mode);
   if (!ME.embed && location.hash !== h) { history.replaceState(null, '', h); lastHash = location.hash; }
   $$('#mmode button').forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
   const ed = $('#mapedit');
-  ed.className = 'mapedit mode-' + mode + (mode === 'events' ? '' : ' withpal');
+  const showPalette = mode !== 'events';
+  const showTileset = mode === 'tiles' || !ME.hasTiles;
+  const showSidebar = !ME.embed;
+  ed.className = 'mapedit mode-' + mode + (showSidebar ? ' withpal' : '');
   $('#board').className = 'board mode-' + mode + (S.labels ? ' labels' : '') + (ME.hasTiles ? ' tiled' : '');
   if ($('#modeHint')) $('#modeHint').textContent = mode === 'events' ? '点事件打开，拖动换位置，点空格子新建事件'
-    : mode === 'tiles' ? '左键画，右键吸取；B 铅笔 R 矩形 G 油漆桶 E 橡皮 I 吸管；Ctrl+Z 撤销，Ctrl+S 保存'
+    : mode === 'tiles' ? (ME.tileset?.tileRules ? '选素材绘制，或用「选块设置」直接点选地图图块' : '从右侧选图层和图块，左键画，右键吸取')
+    : mode === 'passage' ? '在地图上拖动涂画，右键吸取已有标记'
+    : mode === 'lights' ? '点地图放置或选中光源，在右侧调整'
     : mode === 'height' ? '给地面分层，用台阶连接相差一级的格子'
     : '区域编号给插件和遇敌用；左键刷，右键吸取';
-  $('#palette').classList.toggle('hidden', mode === 'events');
+  $('#palette').classList.toggle('hidden', !showPalette);
+  $('#mapTilesetField')?.classList.toggle('hidden', !showTileset);
+  $('#mapSidebar')?.classList.toggle('hidden', !showSidebar);
   if (ME.tool === 'eraser' && mode === 'events') ME.tool = 'pen';
-  drawTools(); drawPalette(); drawOverlay(); showBox(null);
+  if (ME.tool === 'tileRules' && mode !== 'tiles') ME.tool = 'pen';
+  syncMapLayers();
+  drawTools(); drawPalette();
+  drawOverlay();
+  showBox(null);
   drawEventTable();
   if (ME.D) setZoom(ME.D);
 }
@@ -377,14 +640,13 @@ function drawTools() {
   if (ME.embed) { box.innerHTML = zoomTools() + (ME.embed.tools || ''); bindZoom(); if (ME.embed.onTools) ME.embed.onTools(box); return; }
   if (ME.mode === 'events') { box.innerHTML = zoomTools() + saveTools(); bindTools(); return; }
   const T = [['pen', '铅笔'], ['rect', '矩形'], ['fill', '油漆桶'], ['eraser', '橡皮'], ['pick', '吸管']];
-  const layers = [[-1, '自动'], [0, '1'], [1, '2'], [2, '3'], [3, '4']];
-  box.innerHTML = `<div class="grp">${T.map(([k, t]) => `<button data-tool="${k}" class="${ME.tool === k ? 'on' : ''}">${t}</button>`).join('')}</div>
-    ${ME.mode === 'tiles' ? `<span class="lbl">图层</span><div class="grp" title="自动：A 页画地面，B~E 叠在上面">${layers.map(([k, t]) => `<button data-layer="${k}" class="${ME.layer === k ? 'on' : ''}">${t}</button>`).join('')}</div><button id="replaceSame" title="用吸管点要换掉的图块，再在右侧选新图块">替换相同图块</button>` : ''}
+  if (ME.mode === 'tiles' && ME.tileset?.tileRules) T.push(['tileRules', '选块设置']);
+  box.innerHTML = `${ME.mode === 'lights' ? '' : `<div class="grp">${T.map(([k, t]) => `<button data-tool="${k}" class="${ME.tool === k ? 'on' : ''}">${t}</button>`).join('')}</div>`}
+    ${ME.mode === 'tiles' ? `<span class="lbl" id="mapEditingLayer" aria-live="polite">${mapLayerText()}</span><button id="replaceSame" title="用吸管点要换掉的图块，再在右侧选新图块">替换相同图块</button>` : ''}
     <div class="grp"><button id="undoB" ${ME.undo.length ? '' : 'disabled'}>撤销</button><button id="redoB" ${ME.redo.length ? '' : 'disabled'}>重做</button></div>
     ${zoomTools()}${saveTools()}`;
   $$('[data-tool]', box).forEach(b => b.onclick = () => { ME.tool = b.dataset.tool; drawTools(); });
   if ($('#replaceSame', box)) $('#replaceSame', box).onclick = () => replaceSameTiles().catch(e => toast(e.message, true));
-  $$('[data-layer]', box).forEach(b => b.onclick = () => { ME.layer = Number(b.dataset.layer); drawTools(); });
   $('#undoB').onclick = undo; $('#redoB').onclick = redo;
   bindTools();
 }
@@ -412,13 +674,26 @@ function updateDirty() {
 function drawPalette() {
   const pal = $('#palette');
   if (ME.mode === 'events') { pal.innerHTML = ''; return; }
+  if (ME.mode === 'lights') { drawLightPalette(pal); return; }
+  if (ME.mode === 'passage') {
+    const brushes = [FX.PASSAGE.OPEN, FX.PASSAGE.BLOCKED, FX.PASSAGE.DEFAULT];
+    pal.innerHTML = `<div class="passage-palette">
+      <div class="passage-brushes">${brushes.map(v => {
+        const { mark, label, color } = PASSAGE_BRUSHES[v];
+        return `<button type="button" data-passage="${v}" aria-pressed="${ME.passage === v}"><span aria-hidden="true" style="color:${color}">${mark}</span> ${label}</button>`;
+      }).join('')}</div>
+      <div class="dim">空白格按图块原有规则通行。橡皮可擦除标记。</div>
+    </div>`;
+    $$('[data-passage]', pal).forEach(b => b.onclick = () => selectPassage(Number(b.dataset.passage)));
+    return;
+  }
   if (ME.mode === 'height') {
     pal.innerHTML = `<div class="height-palette">
       <div class="lbl">高度</div>
       <div class="height-levels">${Array.from({ length: FX.MAX_LEVEL + 1 }, (_, n) => `<button type="button" data-height="${n}" aria-pressed="${ME.heightBrush === 'level' && ME.heightValue === n}" style="--height-color:${heightColor(n, .62)}">${n === 0 ? '0 地面' : n}</button>`).join('')}</div>
       <div class="lbl">台阶朝向</div>
       <div class="height-stairs">${STAIRS.map(([d, arrow]) => `<button type="button" data-stair="${d}" aria-pressed="${ME.heightBrush === 'stair' && ME.stair === d}" aria-label="${d ? STAIR_LABELS[d] + '上楼' : '清除台阶'}">${arrow}</button>`).join('')}</div>
-      <div class="dim">在低处画箭头，指向高一级的格子。两端图块都要能走。</div>
+      <div class="dim">在低处画箭头，指向高一级的格子。两端都要允许通行。</div>
     </div>`;
     $$('[data-height], [data-stair]', pal).forEach(b => b.onclick = () => {
       if (b.dataset.height !== undefined) { ME.heightBrush = 'level'; ME.heightValue = Number(b.dataset.height); }
@@ -450,7 +725,8 @@ function drawPalette() {
   const tab = tabs.find(t => t.key === ME.tab);
   const rows = Math.ceil(tab.cells.length / 8);
   pal.innerHTML = `<div class="ptabs">${tabs.map(t => `<button data-tab="${t.key}" class="${t.key === ME.tab ? 'on' : ''}">${t.key}</button>`).join('')}</div>
-    <div class="pscroll"><div class="pwrap"><canvas id="pcv"></canvas><div class="psel hidden" id="psel"></div></div></div><div class="pinfo" id="pinfo"></div>`;
+    <div class="pscroll"><div class="pwrap"><canvas id="pcv"></canvas><div class="psel hidden" id="psel"></div></div></div>
+    <div class="pinfo tile-rule-footer"><span id="pinfo"></span><button type="button" class="small" id="tileRuleButton">图块功能</button></div>`;
   $$('[data-tab]', pal).forEach(b => b.onclick = () => { ME.tab = b.dataset.tab; drawPalette(); });
   const cv = $('#pcv'); cv.width = 8 * P; cv.height = rows * P;
   const c = cv.getContext('2d'); c.imageSmoothingEnabled = false;
@@ -460,6 +736,8 @@ function drawPalette() {
     TM.drawTile(c, ME.sheets, TM.previewId(id), x, y, P, ME.flags);
   });
   // 选中框：如果当前选的就在这一页，标出来
+  const ruleButton = $('#tileRuleButton', pal);
+  const ruleIds = () => [...new Set(ME.sel.ids.flat().filter(id => id > 0))];
   const mark = () => {
     const s = $('#psel'), r = ME.selRect;
     if (!r || r.tab !== ME.tab) { s.classList.add('hidden'); } else {
@@ -467,19 +745,32 @@ function drawPalette() {
       s.style.left = r.c / 8 * 100 + '%'; s.style.top = r.r / rows * 100 + '%';
       s.style.width = r.w / 8 * 100 + '%'; s.style.height = r.h / rows * 100 + '%';
     }
+    const id = ME.sel.ids[0][0];
     const one = ME.sel.w * ME.sel.h === 1;
-    $('#pinfo').textContent = one ? '已选：' + tileLabel(ME.sel.ids[0][0]) : `已选 ${ME.sel.w} × ${ME.sel.h} 格`;
+    $('#pinfo').textContent = id == null ? '选择要绘制的图块' : one ? '已选：' + tileLabel(id) : `已选 ${ME.sel.w} × ${ME.sel.h} 格`;
+    const ids = ruleIds();
+    ruleButton.disabled = !ids.length || !ME.tileset.tileRules;
+    ruleButton.title = ME.tileset.tileRules ? '可拖动框选一片图块后批量编辑' : '重启 rpgStudio 后可编辑图块功能';
+    ruleButton.textContent = ids.length > 1 ? `图块功能（${ids.length}）` : '图块功能';
   };
+  ruleButton.onclick = () => editMapTileRules(ME, ruleIds(), ME.rulePoint).catch(e => toast(e.message, true));
   let a = null;
   const cellOf = ev => { const r = cv.getBoundingClientRect(); return { c: Math.max(0, Math.min(7, Math.floor((ev.clientX - r.left) / (r.width / 8)))), r: Math.max(0, Math.min(rows - 1, Math.floor((ev.clientY - r.top) / (r.height / rows)))) }; };
   const setSel = (p, q) => {
     const c0 = Math.min(p.c, q.c), r0 = Math.min(p.r, q.r), w = Math.abs(p.c - q.c) + 1, h = Math.abs(p.r - q.r) + 1;
     const ids = [];
     for (let y = 0; y < h; y++) { const row = []; for (let x = 0; x < w; x++) row.push(tab.cells[(r0 + y) * 8 + c0 + x] || 0); ids.push(row); }
+    ME.rulePoint = null;
     ME.sel = { w, h, ids }; ME.selRect = { tab: ME.tab, c: c0, r: r0, w, h };
     mark();
   };
-  cv.onpointerdown = ev => { a = cellOf(ev); cv.setPointerCapture(ev.pointerId); setSel(a, a); if (ME.tool === 'eraser' || ME.tool === 'pick') { ME.tool = 'pen'; drawTools(); } };
+  cv.onpointerdown = ev => { if (ev.button !== 0) return; a = cellOf(ev); cv.setPointerCapture(ev.pointerId); setSel(a, a); if (ME.tool === 'eraser' || ME.tool === 'pick') { ME.tool = 'pen'; drawTools(); } };
+  cv.oncontextmenu = ev => {
+    ev.preventDefault();
+    const point = cellOf(ev), rect = ME.selRect;
+    if (!rect || rect.tab !== ME.tab || point.c < rect.c || point.c >= rect.c + rect.w || point.r < rect.r || point.r >= rect.r + rect.h) setSel(point, point);
+    ruleButton.click();
+  };
   cv.onpointermove = ev => { if (a) setSel(a, cellOf(ev)); };
   cv.onpointerup = () => { a = null; };
   mark();
@@ -494,10 +785,95 @@ function selectTile(id) {
   drawPalette();
 }
 
-// ---------- 画图块 / 区域 ----------
-function commit(changes) {
-  if (!changes.length) return;
-  ME.undo.push({ id: ++ME.seq, ch: changes });
+function selectPassage(value) {
+  ME.passage = value;
+  if (ME.tool === 'eraser' || ME.tool === 'pick') { ME.tool = 'pen'; drawTools(); }
+  drawPalette();
+}
+
+function selectMapLight(target, point = {}) {
+  const light = FX.normalizeLight(target === 'player'
+    ? { target, mode: 'flashlight', radius: 6 }
+    : { target, ...point, mode: 'circle', radius: 4, direction: 6 });
+  ME.lightSelected = FX.lightKey(light);
+  if (ME.lights.some(item => FX.lightKey(item) === ME.lightSelected)) {
+    drawPalette(); drawOverlay();
+  } else editMapLights([...ME.lights, light]);
+}
+function editMapLights(lights, refresh = true) {
+  const before = ME.lights;
+  ME.lights = lights;
+  commit([], { before, after: lights });
+  if (refresh) drawPalette();
+  drawOverlay();
+}
+const mapLightLabel = light => light.target === 'player' ? '主角光源' : `地图光源（${light.x}, ${light.y}）`;
+function drawLightPalette(pal) {
+  const selected = ME.lights.find(light => FX.lightKey(light) === ME.lightSelected);
+  const hasPlayer = ME.lights.some(light => light.target === 'player');
+  const followsPlayer = selected?.target === 'player';
+  const direction = followsPlayer ? ME.lightPreviewDirection : selected?.direction;
+  pal.innerHTML = `<div class="light-palette">
+    ${hasPlayer ? '' : '<button type="button" id="addPlayerLight">＋ 主角光源</button>'}
+    ${ME.lights.length ? `<div class="light-list">${ME.lights.map(light => `<button type="button" data-map-light="${FX.lightKey(light)}" aria-pressed="${selected === light}">${mapLightLabel(light)}</button>`).join('')}</div>` : ''}
+    ${selected ? `<div class="light-settings">
+      <label for="lightMode">光束</label><select id="lightMode">${FX.LIGHT_MODES.map(mode => `<option value="${mode}" ${selected.mode === mode ? 'selected' : ''}>${LIGHT_LABELS[mode]}</option>`).join('')}</select>
+      <label for="lightRadius">照射距离（格）</label><input id="lightRadius" type="number" min="${ME.lightRanges ? .5 : 1}" max="${ME.lightRanges ? FX.LIGHT_MAX_RADIUS : 16}" step="${ME.lightRanges ? .5 : 1}" value="${selected.radius}">
+      ${selected.mode === 'flashlight' ? `
+        ${ME.lightRanges ? `<label for="lightAngle">光束张角（°）</label><input id="lightAngle" type="number" min="1" max="360" step="1" value="${selected.angle ?? FX.LIGHT_DEFAULT_ANGLE}">`
+          : '<div class="dim light-check">重启 rpgStudio 后可调整光束张角。</div>'}
+        <label for="lightDirection">${followsPlayer ? '预览朝向' : '朝向'}</label><select id="lightDirection">${[8, 6, 2, 4].map(d => `<option value="${d}" ${direction === d ? 'selected' : ''}>${STAIR_LABELS[d]}</option>`).join('')}</select>` : ''}
+      <label for="lightBrightness">亮度（%）</label><input id="lightBrightness" type="number" min="1" max="100" step="1" value="${selected.brightness}">
+      ${selected.target === 'tile' ? `
+        <label for="lightLayer">所属图层</label><select id="lightLayer">${[0, 1, 2, 3, 4].map(n => `<option value="${n}" ${selected.layer === n ? 'selected' : ''}>${n ? esc(FX.layerLabel(n, ME.layerNames)) : '独立显示'}</option>`).join('')}</select>
+        <label class="light-check"><input id="lightInteract" type="checkbox" ${selected.interact ? 'checked' : ''}> 靠近后按确定键切换</label>` : ''}
+      <label class="light-check"><input id="lightEnabled" type="checkbox" ${selected.enabled ? 'checked' : ''}> 进图默认亮起</label>
+      <button type="button" class="quiet small light-check" id="removeMapLight">移除光源</button>
+    </div>` : ''}
+    <div class="dim">添加光源后，照明范围以外会被黑雾遮住。</div>
+  </div>`;
+  const add = $('#addPlayerLight', pal);
+  if (add) add.onclick = () => selectMapLight('player');
+  $$('[data-map-light]', pal).forEach(button => button.onclick = () => {
+    ME.lightSelected = button.dataset.mapLight;
+    drawPalette(); drawOverlay();
+  });
+  if (!selected) return;
+  const id = FX.lightKey(selected);
+  const change = (control, key, read) => {
+    const input = $(control, pal);
+    if (!input) return;
+    const currentLight = () => ME.lights.find(light => FX.lightKey(light) === id);
+    if (key === 'radius' || key === 'angle') {
+      input.oninput = () => drawOverlay(input.value && input.checkValidity() ? { ...currentLight(), [key]: read(input) } : undefined);
+    }
+    input.onchange = () => {
+      const current = currentLight();
+      const previous = key === 'angle' ? (current.angle ?? FX.LIGHT_DEFAULT_ANGLE) : current[key];
+      if (input.type === 'number' && (!input.value || !input.checkValidity())) {
+        input.reportValidity(); input.value = previous; drawOverlay(); return;
+      }
+      const value = read(input);
+      if (value !== previous) editMapLights(ME.lights.map(item => item === current ? { ...item, [key]: value } : item), key === 'mode');
+    };
+  };
+  change('#lightMode', 'mode', input => input.value);
+  change('#lightRadius', 'radius', input => input.valueAsNumber);
+  change('#lightAngle', 'angle', input => input.valueAsNumber);
+  change('#lightBrightness', 'brightness', input => input.valueAsNumber);
+  const previewDirection = followsPlayer && $('#lightDirection', pal);
+  if (previewDirection) previewDirection.onchange = () => { ME.lightPreviewDirection = Number(previewDirection.value); drawOverlay(); };
+  else change('#lightDirection', 'direction', input => Number(input.value));
+  change('#lightLayer', 'layer', input => Number(input.value));
+  change('#lightEnabled', 'enabled', input => input.checked);
+  change('#lightInteract', 'interact', input => input.checked);
+  $('#removeMapLight', pal).onclick = () => editMapLights(ME.lights.filter(light => FX.lightKey(light) !== id));
+}
+
+// ---------- 画图块 / 区域 / 通行 / 高低差 ----------
+function commit(changes, lighting) {
+  if (!changes.length && !lighting) return;
+  ME.undo.push({ id: ++ME.seq, ch: changes, lighting });
   if (ME.undo.length > 300) ME.undo.shift();
   ME.redo = [];
   updateDirty();
@@ -505,12 +881,14 @@ function commit(changes) {
 // 在 (x, y) 盖一个「章」：选中的图块块（橡皮 = 空），返回改动
 function stampAt(x, y, out, cells, pattern) {
   const sel = ME.sel;
-  if (ME.mode === 'regions' || ME.mode === 'height') {
+  if (ME.mode === 'regions' || ME.mode === 'height' || ME.mode === 'passage') {
     if (!inMap({ x, y })) return;
-    const i = idx(ME.mode === 'regions' ? 5 : HEIGHT_LAYER, x, y), old = ME.data[i];
+    const layer = ME.mode === 'regions' ? 5 : ME.mode === 'passage' ? PASSAGE_LAYER : HEIGHT_LAYER;
+    const i = idx(layer, x, y), old = ME.data[i];
     let v = 0;
     if (ME.tool !== 'eraser') {
       if (ME.mode === 'regions') v = ME.region;
+      else if (ME.mode === 'passage') v = ME.passage;
       else if (ME.heightBrush === 'level') v = FX.cell(ME.heightValue, FX.direction(old));
       else v = FX.cell(FX.level(old), ME.stair);
     }
@@ -527,13 +905,17 @@ function stampAt(x, y, out, cells, pattern) {
   }
 }
 function finishStamp(out, cells) {
-  if (ME.mode === 'tiles' && cells.length) out.push(...TM.refreshAuto(ME.data, ME.w, ME.h, cells));
+  if (ME.mode === 'tiles' && cells.length) {
+    const layers = ME.layer < 0 ? undefined : [ME.layer];
+    out.push(...TM.refreshAuto(ME.data, ME.w, ME.h, cells, layers));
+  }
   redrawIdx(out.map(c => c[0]));
 }
 // 油漆桶：和起点「一样」的相连格子（四个方向）
 function floodCells(x0, y0) {
   const key = (x, y) => {
     if (ME.mode === 'regions') return ME.data[idx(5, x, y)];
+    if (ME.mode === 'passage') return passageCell(x, y);
     if (ME.mode === 'height') return ME.heightBrush === 'level' ? FX.level(heightCell(x, y)) : FX.direction(heightCell(x, y));
     const k = v => (TM.isAuto(v) ? 'k' + TM.kindOf(v) : String(v));
     if (ME.layer >= 0) return k(ME.data[idx(ME.layer, x, y)]);
@@ -557,6 +939,7 @@ function floodCells(x0, y0) {
 }
 function pickAt(p) {
   if (ME.mode === 'regions') { ME.region = ME.data[idx(5, p.x, p.y)]; drawPalette(); toast(ME.region ? '已吸取区域 ' + ME.region : '这一格没有区域'); return; }
+  if (ME.mode === 'passage') { selectPassage(passageCell(p.x, p.y)); return; }
   if (ME.mode === 'height') {
     const cell = heightCell(p.x, p.y);
     ME.heightValue = FX.level(cell); ME.stair = FX.direction(cell);
@@ -564,11 +947,13 @@ function pickAt(p) {
     drawPalette();
     return;
   }
-  const id = ME.layer >= 0 ? ME.data[idx(ME.layer, p.x, p.y)] : TM.topTile(ME.data, ME.w, ME.h, p.x, p.y);
+  const id = mapTileSelection(p.x, p.y);
+  ME.rulePoint = id > 0 ? p : null;
   ME.replaceFrom = id;
   selectTile(id);
   if (ME.tool === 'pick' || ME.tool === 'eraser') { ME.tool = 'pen'; drawTools(); }
 }
+const mapTileSelection = (x, y) => ME.layer >= 0 ? ME.data[idx(ME.layer, x, y)] : TM.topTile(ME.data, ME.w, ME.h, x, y);
 function bindStage() {
   const hit = $('#hit');
   let drag = null;
@@ -585,8 +970,25 @@ function bindStage() {
       if (ME.embed) { if (ME.embed.onEmpty) ME.embed.onEmpty(p); } else newEventPopover(p);
       return;
     }
+    if (ME.mode === 'lights') {
+      if (ev.button === 0) selectMapLight('tile', p);
+      return;
+    }
+    if (ME.mode === 'tiles' && !ME.visibleLayers) {
+      toast('请先显示要编辑的图层', true);
+      return;
+    }
     if (ev.button === 2 || ME.tool === 'pick') { pickAt(p); return; }
     if (ev.button !== 0) return;
+    if (ME.mode === 'tiles' && ME.tool === 'tileRules') {
+      drag = { rect: true, rules: true, a: p, b: p };
+      hit.setPointerCapture(ev.pointerId); showRectBox(drag);
+      return;
+    }
+    if (ME.mode === 'tiles' && ME.tool !== 'eraser' && ME.sel.ids[0][0] == null) {
+      toast('请先选一个图块', true);
+      return;
+    }
     hit.setPointerCapture(ev.pointerId);
     if (ME.tool === 'fill') {
       const out = [], cells = [];
@@ -608,8 +1010,8 @@ function bindStage() {
     if (drag && drag.rect) { drag.b = p; showRectBox(drag); return; }
     if (drag && drag.pen) { penTo(drag, p); return; }
     if (ME.mode === 'events') { showBox(eventAt(p) ? null : p.x, p.y, 1, 1, 'drop'); return; }
-    const one = ME.mode !== 'tiles' || ME.tool === 'fill' || ME.tool === 'pick';
-    showBox(p.x, p.y, one ? 1 : ME.sel.w, one ? 1 : ME.sel.h, ME.tool === 'eraser' ? 'erase' : '');
+    const one = ME.mode !== 'tiles' || ['fill', 'pick', 'tileRules'].includes(ME.tool);
+    showBox(p.x, p.y, one ? 1 : ME.sel.w, one ? 1 : ME.sel.h, ME.tool === 'eraser' && ME.mode !== 'lights' ? 'erase' : '');
   };
   hit.onpointerup = ev => {
     if (!drag) return;
@@ -617,6 +1019,17 @@ function bindStage() {
     if (d.pen) { commit(d.out); return; }
     if (d.rect) {
       const x0 = Math.min(d.a.x, d.b.x), y0 = Math.min(d.a.y, d.b.y), x1 = Math.max(d.a.x, d.b.x), y1 = Math.max(d.a.y, d.b.y);
+      if (d.rules) {
+        const ids = new Set();
+        for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+          const id = mapTileSelection(x, y);
+          if (id > 0) ids.add(FX.tileRuleId(id));
+        }
+        showBox(null);
+        if (ids.size) editMapTileRules(ME, [...ids], x0 === x1 && y0 === y1 ? d.a : null).catch(e => toast(e.message, true));
+        else toast('所选区域在当前图层没有图块');
+        return;
+      }
       const out = [], cells = [], sel = ME.sel;
       const pattern = (x, y) => sel.ids[(y - y0) % sel.h][(x - x0) % sel.w];
       for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) stampAt(x, y, out, cells, pattern);
@@ -654,33 +1067,43 @@ function status(p) {
   s.innerHTML = `<span><b class="num">(${p.x}, ${p.y})</b></span>` +
     (ME.mode === 'tiles' ? layers.map((v, z) => v ? `<span>第 ${z + 1} 层：${esc(tileLabel(v))}</span>` : '').join('') : '') +
     (ME.mode === 'height' ? `<span>高度 ${FX.level(heightCell(p.x, p.y))}</span><span>台阶 ${STAIR_LABELS[FX.direction(heightCell(p.x, p.y))]}</span>` : '') +
+    (ME.mode === 'passage' ? `<span>通行：${PASSAGE_BRUSHES[passageCell(p.x, p.y)].label}</span>` : '') +
     `<span>区域 ${ME.data[idx(5, p.x, p.y)] || '无'}</span>` + (e ? `<span>事件 ${e.id}「${esc(e.name)}」</span>` : '');
 }
 function undo() {
   const u = ME.undo.pop(); if (!u) return;
   for (let k = u.ch.length - 1; k >= 0; k--) ME.data[u.ch[k][0]] = u.ch[k][1];
-  ME.redo.push(u); redrawIdx(u.ch.map(c => c[0])); updateDirty();
+  if (u.lighting) ME.lights = u.lighting.before;
+  ME.redo.push(u); redrawIdx(u.ch.map(c => c[0]));
+  if (ME.mode === 'lights') { drawPalette(); drawOverlay(); }
+  updateDirty();
 }
 function redo() {
   const u = ME.redo.pop(); if (!u) return;
   for (const c of u.ch) ME.data[c[0]] = c[2];
-  ME.undo.push(u); redrawIdx(u.ch.map(c => c[0])); updateDirty();
+  if (u.lighting) ME.lights = u.lighting.after;
+  ME.undo.push(u); redrawIdx(u.ch.map(c => c[0]));
+  if (ME.mode === 'lights') { drawPalette(); drawOverlay(); }
+  updateDirty();
 }
 async function saveTiles() {
   const editor = ME;
   if (!S.dirty || editor.saving) return;
   editor.saving = true;
-  const savedTop = topId(), end = editor.w * editor.h * HEIGHT_LAYER;
+  const savedTop = topId(), area = editor.w * editor.h, terrainStart = area * HEIGHT_LAYER, passageStart = area * PASSAGE_LAYER;
   updateDirty();
   try {
-    const r = await api('map/tiles', { map: editor.id, data: editor.data.slice(0, end), terrain: editor.data.slice(end), hash: editor.hash });
+    const body = { map: editor.id, data: editor.data.slice(0, terrainStart), terrain: editor.data.slice(terrainStart, passageStart), hash: editor.hash };
+    if (editor.hasPassage) body.passage = editor.data.slice(passageStart);
+    if (editor.hasLights) body.lights = editor.lights;
+    const r = await api('map/tiles', body);
     editor.hash = r.hash; editor.savedTop = savedTop;
     toast('已保存地图');
   } catch (e) { toast(e.message, true); }
   finally { editor.saving = false; if (ME === editor && $('#saveB')) updateDirty(); }
 }
 document.addEventListener('keydown', e => {
-  if (!ME || route().name !== 'map' || !$('#stage') || $('#dlg').open) return;
+  if (!ME || ME.switchingTileset || route().name !== 'map' || !$('#stage') || $('#dlg').open) return;
   if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)) return;
   const k = e.key.toLowerCase(), mod = e.ctrlKey || e.metaKey;
   if (mod && k === 's') { e.preventDefault(); saveTiles(); return; }
@@ -717,8 +1140,9 @@ function newEventPopover(p) {
   $('button.quiet', pop).onclick = () => pop.remove();
   $('[data-interaction-template]', pop).onclick = () => {
     const map = ME.id;
+    const template = [3, 2, 1, 0].map(z => FX.tileRule(ME.tileset?.tileRules, ME.data[idx(z, p.x, p.y)])?.interaction).find(Boolean);
     pop.remove();
-    placeMapTemplate(map, p).catch(e => toast(e.message, true));
+    placeMapTemplate(map, p, { kind: template }).catch(e => toast(e.message, true));
   };
   $('[data-place-enemy]', pop).onclick = () => {
     const map = ME.id;
@@ -757,9 +1181,8 @@ async function mapWeatherDialog() {
   const editor = ME, previous = editor.m.weather;
   let stopPreview;
   try {
-    await openDialog(`<header><h3>地图天气与照明</h3></header>
+    await openDialog(`<header><h3>地图天气</h3></header>
       <div class="dbody"><div class="fgrid">
-        <label for="mw_light">随主角照明（格）</label><div><input type="number" min="0" max="16" id="mw_light" value="${editor.m.lightRadius || 0}"><span class="dim">0 为正常亮度，1～16 为黑暗地图的光圈半径</span></div>
         <label for="mw_type">进图天气</label><select id="mw_type">${FX.WEATHER_TYPES.map(type => `<option value="${type}" ${type === previous.type ? 'selected' : ''}>${WEATHER_LABELS[type]}</option>`).join('')}</select>
         <label for="mw_power">强度</label><div class="weather-power"><input id="mw_power" type="range" min="1" max="9" value="${previous.power}"><output for="mw_power" class="num">${previous.power}</output></div>
         <label for="mw_time">过渡（秒）</label><input id="mw_time" type="number" min="0" max="10" step="0.1" value="${previous.frames / 60}">
@@ -781,13 +1204,12 @@ async function mapWeatherDialog() {
       $('[data-x]', d).onclick = () => done(null);
       save.onclick = async () => {
         const seconds = time.disabled ? 1 : time.valueAsNumber;
-        const radius = $('#mw_light',d).valueAsNumber;
-        if (!Number.isInteger(radius) || radius<0 || radius>16) { $('#mw_error', d).textContent='照明半径要填 0～16 的整数'; return; }
         if (!(seconds >= 0 && seconds <= 10)) { $('#mw_error', d).textContent = '过渡时间要在 0~10 秒之间'; return; }
         save.disabled = true;
         try {
-          const r = await api('map/weather', { map: editor.id, previous, previousRadius:editor.m.lightRadius || 0, lightRadius:radius, weather: { type: type.value, power: Number(power.value), frames: Math.round(seconds * 60) } });
-          editor.m.weather = r.weather; editor.m.lightRadius = radius;
+          const r = await api('map/weather', { map: editor.id, previous,
+            weather: { type: type.value, power: Number(power.value), frames: Math.round(seconds * 60) } });
+          editor.m.weather = r.weather;
           const label = ME === editor && $('#mapWeatherLabel');
           if (label) {
             label.hidden = r.weather.type === 'inherit';
@@ -833,9 +1255,39 @@ function previewMapWeather(canvas, source, type, power) {
 }
 
 // ---------- 地图属性 / 新建 / 复制 / 删除 ----------
-async function tilesetOptions(sel) {
-  const r = await api('tilesets');
-  return r.tilesets.map(t => `<option value="${t.id}" ${t.id === sel ? 'selected' : ''}>${t.id} ${esc(t.name)}${t.names ? '' : '（没有图）'}</option>`).join('');
+function tilesetOptions(tilesets, sel) {
+  return tilesets.map(t => `<option value="${esc(t.id)}" ${t.id === sel ? 'selected' : ''}>${esc(t.id)} ${esc(t.name || '未命名')}${t.names ? '' : '（没有图）'}</option>`).join('');
+}
+function mapTilesetControl(tilesets, currentId, current) {
+  const choices = tilesets.filter(t => t.name || t.names || t.id === currentId);
+  if (!choices.some(t => t.id === currentId)) choices.unshift({ id: currentId, name: current?.name || '当前图块集不可用', names: current?.names?.some(Boolean) });
+  return `<div class="map-tileset-field hidden" id="mapTilesetField"><label for="mapTileset">图块集</label>
+    <select id="mapTileset" ${choices.length < 2 ? 'disabled' : ''} title="切换这张地图使用的整套图块">${tilesetOptions(choices, currentId)}</select>
+  </div>`;
+}
+async function switchMapTileset(select) {
+  const editor = ME;
+  const next = Number(select.value), label = select.selectedOptions[0]?.textContent;
+  const current = Number(editor.m.props.tilesetId) || 0;
+  select.value = current;
+  if (next === current || !label || editor.switchingTileset) return;
+  if (S.dirty || editor.saving) { toast('先保存或放弃地图修改，再切换图块集', true); return; }
+  const hasPlacedTiles = editor.data.slice(0, 4 * editor.w * editor.h).some(Boolean) ||
+    editor.m.events.some(event => event.pages.some(page => page.image?.tileId > 0));
+  if (hasPlacedTiles && !await confirmDialog('切换地图图块集', `将这张地图的图块集换成「${label}」？已放置的图块和使用图块图像的事件会按新图块集重新显示，外观和通行规则可能变化。`, '切换图块集')) return;
+  if (ME !== editor || !select.isConnected || S.dirty || editor.saving) return;
+
+  const page = select.closest('.page');
+  editor.switchingTileset = true;
+  page.inert = true;
+  try {
+    await api('map/update', { map: editor.id, tilesetId: next });
+    if (ME === editor && select.isConnected) {
+      await render({ map: { mode: 'tiles', preserveView: true } });
+      toast('已切换图块集');
+    }
+  } catch (error) { toast(error.message, true); }
+  finally { editor.switchingTileset = false; page.inert = false; }
 }
 function paintResizePreview(canvas, editor, edges, points) {
   const g = canvas.getContext('2d'), { width: cw, height: ch } = canvas;
@@ -949,30 +1401,61 @@ async function mapResizeDialog() {
   }
 }
 
+async function mapParallaxName(picture) {
+  let blob = picture.file;
+  if (!blob) {
+    const response = await fetch(img(picture.sub, picture.name));
+    if (!response.ok) throw new Error('无法读取图片「' + picture.name + '」');
+    blob = await response.blob();
+    if (picture.sub === 'parallaxes' && blob.type === 'image/png') return picture.name;
+  }
+  const base = picture.name.split('/').pop().replace(/^[!$]+/, '').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_')
+    .replace(/\.{2,}/g, '.').slice(0, 120).replace(/[ .]+$/, '');
+  return importImage(blob, 'parallaxes', '!' + (base || '远景图'));
+}
+
 async function mapPropsDialog() {
   if (S.dirty) { toast('先保存或放弃地图修改，再改地图属性', true); return; }
   const p = ME.m.props;
-  const opts = await tilesetOptions(p.tilesetId);
   const r = await openDialog(`<header><h3>地图 ${ME.id} 的属性</h3></header>
     <div class="dbody"><div class="fgrid">
       <label for="mp_n">名字</label><input id="mp_n" maxlength="40" value="${esc(p.name)}">
       <label for="mp_d">显示名</label><input id="mp_d" maxlength="40" value="${esc(p.displayName)}" placeholder="进地图时左上角显示的名字">
       <label>大小</label><span style="display:flex;gap:6px;align-items:center"><input id="mp_w" type="number" class="num" min="1" max="256" style="width:90px" value="${p.width}"><span>×</span><input id="mp_h" type="number" class="num" min="1" max="256" style="width:90px" value="${p.height}"></span>
-      <label for="mp_t">图块集</label><select id="mp_t">${opts}</select>
       <label for="mp_b">BGM</label><input id="mp_b" maxlength="200" value="${esc(p.autoplayBgm ? p.bgmName : '')}" placeholder="audio/bgm 里的文件名，不填 = 不自动播放">
-      <label for="mp_p">远景图</label><input id="mp_p" maxlength="200" value="${esc(p.parallaxName)}" placeholder="img/parallaxes 里的文件名">
+      <label for="mp_p">远景图</label><div class="map-property-picture">
+        <input id="mp_p" maxlength="200" value="${esc(p.parallaxName)}" placeholder="未设置">
+        <button type="button" id="mp_pick" aria-haspopup="dialog">选择图片</button>
+      </div>
       <label for="mp_note">备注</label><textarea id="mp_note" rows="3">${esc(p.note)}</textarea>
     </div>
     <div class="fnote">这里的大小从右边和下边调整。可用地图顶部的「调整尺寸」预览并调整各边。</div><div id="mpErr"></div></div>
     <footer><span class="sp"></span><button data-x>取消</button><button class="primary" data-ok>保存属性</button></footer>`,
     (d, done) => {
-      $('[data-x]', d).onclick = () => done(null);
-      $('[data-ok]', d).onclick = async () => {
+      const parallax = $('#mp_p', d), pick = $('#mp_pick', d);
+      const cancel = $('[data-x]', d), save = $('[data-ok]', d);
+      let selected = null;
+      parallax.oninput = () => { selected = null; };
+      pick.onclick = async () => {
+        const picture = await pickPictureAsset('选择远景图', 'parallaxes', IMAGE_SUB_LABEL);
+        if (picture) { selected = picture; parallax.value = picture.name; }
+      };
+      cancel.onclick = () => done(null);
+      d.addEventListener('cancel', e => { if (save.disabled) e.preventDefault(); });
+      d.addEventListener('click', e => { if (e.target === d && save.disabled) e.stopImmediatePropagation(); }, true);
+      save.onclick = async () => {
         const v = id => $('#' + id, d).value;
+        const fields = { map: ME.id, name: v('mp_n'), displayName: v('mp_d'), width: Number(v('mp_w')), height: Number(v('mp_h')), bgmName: v('mp_b'), note: v('mp_note') };
+        save.disabled = pick.disabled = cancel.disabled = parallax.readOnly = true;
         try {
-          await api('map/update', { map: ME.id, name: v('mp_n'), displayName: v('mp_d'), width: Number(v('mp_w')), height: Number(v('mp_h')), tilesetId: Number(v('mp_t')), bgmName: v('mp_b'), parallaxName: v('mp_p'), note: v('mp_note') });
+          if (selected) {
+            parallax.value = await mapParallaxName(selected);
+            selected = null;
+          }
+          await api('map/update', { ...fields, parallaxName: parallax.value });
           done(true);
         } catch (e) { $('#mpErr', d).innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+        finally { save.disabled = pick.disabled = cancel.disabled = parallax.readOnly = false; }
       };
     });
   if (r) { toast('已保存地图属性'); await refreshMaps(); render(); }
@@ -987,15 +1470,19 @@ function swappedTile(old, from, to) {
   return to;
 }
 async function replaceSameTiles() {
+  if (!ME.visibleLayers) { toast('请先显示要编辑的图层', true); return; }
+  const layer = ME.layer;
   const from = ME.replaceFrom;
   const to = ME.sel && ME.sel.w === 1 && ME.sel.h === 1 ? ME.sel.ids[0][0] : null;
   if (!from) { toast('先用吸管点一块要换掉的图块', true); return; }
   if (to == null) { toast('在右侧只选一块新图块', true); return; }
   if (sameTile(from, to) && from === to) { toast('新旧图块是同一块'); return; }
   const n = ME.w * ME.h, hits = [];
-  for (let z = 0; z < 4; z++) for (let i = 0; i < n; i++) if (sameTile(ME.data[z * n + i], from)) hits.push(z * n + i);
+  const layers = layer < 0 ? TILE_LAYERS : [layer];
+  for (const z of layers) for (let i = 0; i < n; i++) if (sameTile(ME.data[z * n + i], from)) hits.push(z * n + i);
   if (!hits.length) { toast('这张地图上没有这种图块', true); return; }
-  const ok = await confirmDialog('替换相同图块', `把 ${hits.length} 格「${tileLabel(from)}」换成「${tileLabel(to)}」。`, '替换');
+  const scope = layer < 0 ? '所有图层' : `第 ${layer + 1} 层`;
+  const ok = await confirmDialog('替换相同图块', `把${scope}的 ${hits.length} 格「${tileLabel(from)}」换成「${tileLabel(to)}」。`, '替换');
   if (!ok) return;
   const out = [];
   for (const i of hits) {
@@ -1005,7 +1492,7 @@ async function replaceSameTiles() {
     ME.data[i] = next;
   }
   const cells = out.map(([i]) => { const p = i % n; return [p % ME.w, Math.floor(p / ME.w)]; });
-  const extra = cells.length ? TM.refreshAuto(ME.data, ME.w, ME.h, cells) : [];
+  const extra = cells.length ? TM.refreshAuto(ME.data, ME.w, ME.h, cells, layers) : [];
   commit(out.concat(extra));
   redrawIdx(out.concat(extra).map(c => c[0]));
   toast(`已替换 ${out.length} 格`);
@@ -1015,13 +1502,13 @@ async function newMapDialog(parentId, preferTemplate) {
   const parent = S.maps.find(m => m.id === parentId);
   let tsId = 1;
   if (parentId && ME && ME.id === parentId) tsId = ME.m.props.tilesetId;
-  const [opts, pack] = await Promise.all([tilesetOptions(tsId), api('map/layouts')]);
+  const [{ tilesets }, pack] = await Promise.all([api('tilesets'), api('map/layouts')]);
   const r = await openDialog(`<header><h3>新建地图${parent ? `（放在「${esc(parent.name)}」下面）` : ''}</h3></header>
     <div class="dbody"><div class="fgrid">
       <label for="nm_n">名字</label><input id="nm_n" maxlength="40" placeholder="例：灯塔地下室">
       <label for="nm_layout">模板</label><select id="nm_layout"><option value="">空白地图</option>${pack.layouts.map(item => `<option value="${esc(item.id)}">${esc(item.name)}（${item.width}×${item.height}）</option>`).join('')}</select>
       <label>大小</label><span style="display:flex;gap:6px;align-items:center"><input id="nm_w" type="number" class="num" min="1" max="256" style="width:90px" value="17"><span>×</span><input id="nm_h" type="number" class="num" min="1" max="256" style="width:90px" value="13"></span>
-      <label for="nm_t">图块集</label><select id="nm_t">${opts}</select>
+      <label for="nm_t">图块集</label><select id="nm_t">${tilesetOptions(tilesets, tsId)}</select>
     </div><div class="fnote" id="nm_layout_note">17 × 13 正好是一屏。新地图是空的，建好后切到「图块」开始画。</div><div id="nmErr"></div></div>
     <footer><span class="sp"></span><button data-x>取消</button><button class="primary" data-ok>新建地图</button></footer>`,
     (d, done) => {

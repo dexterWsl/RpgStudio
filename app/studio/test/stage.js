@@ -99,6 +99,24 @@ ok(stage.wants(ch) && !stage.wants(merge([END()], '：一句')), '有选项条�
 ok(/#选项 甲〔有条件〕 \| 乙〔有条件〕 \| 丙/.test(T.merger.analyzeList(ch, { baseIndent: 0 }).text), '编辑框选项开头写成「#选项」，并标出有条件的');
 
 // ---------- 4. 演出插件 ----------
+const audioText = '@音效 雨夜\n马蒂乌斯：我到了。@马蒂乌斯_001.org\n＋还在下雨。\n@音效 雨夜 结束\n：文件名是 @@样例.ogg';
+const audioList = merge([END()], audioText);
+const audioAnalysis = T.merger.analyzeList(audioList, { baseIndent: 0 });
+ok(audioAnalysis.text.includes('马蒂乌斯：我到了。@马蒂乌斯_001.ogg'), '配音按对话框绑定，.org 写法读回为 .ogg');
+ok(T.merger.mergeList(audioList, audioAnalysis.text, { analysis: audioAnalysis }).unchanged, '配音和场景音乐无损往返');
+const audioSteps = T.player.timeline(audioList).steps;
+ok(audioSteps.map(s => s.t).join() === 'sceneBgm,say,sceneBgm,say' && audioSteps[2].ending && audioSteps[1].voice === '马蒂乌斯_001', '预览保留配音、背景音乐与结束指令');
+ok(audioSteps[1].lines.join() === '我到了。,还在下雨。' && audioSteps[3].lines[0] === '文件名是 @样例.ogg', '播放时保留台词，双 @ 显示文件名');
+const voiceList = merge([END()], '马蒂乌斯：我到了。@马蒂乌斯_001.ogg');
+const voiceSteps = T.player.timeline(voiceList).steps;
+ok(stage.wants(voiceList), '只有配音也会启用演出插件');
+ok(voiceSteps.length === 1 && voiceSteps[0].t === 'say' && voiceSteps[0].voice === '马蒂乌斯_001' &&
+  voiceList.every(c => [0, 101, 108, 401].includes(c.code)), '台词配音只绑定对话框，保持当前 BGM');
+const lightText = '#光源 主角 开\n#光源 5 3 关\n#光源范围 主角 8.5 100\n#光源范围 5 3 2.5 90\n#图层 1 隐藏\n#图层 1 显示';
+const lightList = merge([END()], lightText);
+const lightAnalysis = T.merger.analyzeList(lightList, { baseIndent: 0 });
+ok(lightAnalysis.text.trim() === lightText && T.merger.mergeList(lightList, lightAnalysis.text, { analysis: lightAnalysis }).unchanged,
+  '光源开关、可调范围和地图图层显隐无损往返');
 const src = stage.pluginSource();
 let compiled = true;
 try { new vm.Script(src); } catch (e) { compiled = false; fails.push('插件源码编译不过：' + e.message); }

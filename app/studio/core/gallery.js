@@ -14,6 +14,7 @@ const ROOM_TAG = '<RpgStudioRecallRoom>';
 const GALLERY_NAME = /回想|图鉴|圖鑑|画廊|鑑賞|鉴赏|gallery|recollection|memories|memory ?room|replay ?room/i;
 const CANCEL = /^(算了|取消|退出|返回|关闭|不看了|没事|不要|下次再说|nevermind|never mind|cancel|no|back|exit|quit|return|leave)[。.!！]?$/i;
 const choicecond = require('./choicecond.js');
+const { PASSAGE, passageAt } = require('./map-effects.js');
 const { termsOf: pageTerms } = require('./page-conditions.js');
 // 复制到回想房时去掉的：传送、打开存档 / 游戏结束 / 回标题、暂时消除事件（会把入口消掉）
 const DROP = new Set([201, 214, 302, 352, 353, 354]);
@@ -402,6 +403,8 @@ function createGallery(project, xref, opts = {}) {
     const taken = new Set((data.events || []).filter(Boolean).map(e => e.x + ',' + e.y));
     const pass = (x, y) => {
       if (x < 0 || y < 0 || x >= W || y >= H || taken.has(x + ',' + y)) return false;
+      const passage = passageAt(data, x, y);
+      if (passage !== PASSAGE.DEFAULT) return passage === PASSAGE.OPEN;
       if (!tilesetFlags) return true;
       for (let z = 3; z >= 0; z--) {
         const t = data.data[(z * H + y) * W + x] || 0;

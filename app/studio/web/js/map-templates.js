@@ -1,5 +1,5 @@
 'use strict';
-async function placeMapTemplate(map, point) {
+async function placeMapTemplate(map, point, opts = {}) {
   const r = await api('map/templates');
   if (!r.canWrite) { toast('当前工程为只读模式', true); return; }
   const result = await openDialog(`<header><h3>地图交互模板</h3><button class="quiet small" type="button" data-x>关闭</button></header>
@@ -61,6 +61,7 @@ async function placeMapTemplate(map, point) {
         };
       }
       if (kind.value === 'inn') fields.innerHTML = '<label for="templatePrice">房费（金币）</label><input type="number" id="templatePrice" min="0" value="10">';
+      if (kind.value === 'inspect') fields.innerHTML = '<label for="templateText">调查文字</label><textarea id="templateText" rows="4"></textarea>';
       if (kind.value === 'shop') fields.innerHTML = '<label for="templateGoods">商品清单</label><textarea id="templateGoods" rows="6" placeholder="#商店&#10;#物品 回复药&#10;#金币 100G&#10;#商店结束"></textarea>';
       if (kind.value === 'passage') fields.innerHTML = `<label for="templateGate">开启通道的开关</label><select id="templateGate">${valueOptions(r.switches,0,'选择开关')}</select><p class="dim">放在可通行的地板上，图像可选书柜或暗门。开关关闭时阻挡，打开后让路。</p>`;
       mode.disabled = kind.value === 'passage' || !r.defaultModes;
@@ -85,15 +86,21 @@ async function placeMapTemplate(map, point) {
         if (kind.value === 'door') body.to = { map: Number(get('templateMap')), x: Number(get('templateX')), y: Number(get('templateY')) };
         if (kind.value === 'inn') body.price = Number(get('templatePrice'));
         if (kind.value === 'shop') body.goods = get('templateGoods');
+        if (kind.value === 'inspect') body.text = get('templateText');
         done(await api('map/template', body));
       } catch (e) { error.textContent = e.message; }
       finally { save.disabled = false; }
     };
+    if (opts.kind && Object.hasOwn(r.templates, opts.kind)) kind.value = opts.kind;
     chooseTemplate();
   });
   if (result) {
     toast('已创建模板事件');
     await refreshMaps();
-    go(`#/event/${map}/${result.id}/0`);
+    if (opts.stay && ME?.id === map) {
+      const current = await api('map?id=' + map);
+      ME.m.events = current.events;
+      layoutEvents(); drawEventTable();
+    } else go(`#/event/${map}/${result.id}/0`);
   }
 }

@@ -4,11 +4,47 @@
 //   POST tileset/save { id, name, mode, names, flags, note }   id 不给 = 新建；flags 可以是完整数组，也可以是 { 编号: 值 } 只改几格
 //   通行的值照 RPG Maker：低 4 位 = 下左右上不能走，0x10 = ☆，0x20 梯子、0x40 草丛、0x80 柜台、0x100 伤害地形
 const { need, int, UserError } = require('../lib/util.js');
+const Maps = require('../core/maps.js');
+const Effects = require('../core/map-effects.js');
+const TM = require('../web/tilemap.js');
+const { templates } = require('../core/map-templates.js');
 
 const SLOTS = ['A1', 'A2', 'A3', 'A4', 'A5', 'B', 'C', 'D', 'E'];
 
 module.exports = function (ctx) {
-  const { project } = ctx;
+  const { project, views } = ctx;
+  const tileIds = id => TM.isAuto(id) ? Array.from({ length: 48 }, (_, i) => id + i) : [id];
+  function selectedTiles(ts, values) {
+    need(ts, '找不到这张地图的图块集');
+    need(Array.isArray(values) && values.length, '请选择要设置的图块');
+    const palette = new Set(TM.paletteTabs(ts.tilesetNames || []).flatMap(tab => tab.cells));
+    const ids = [...new Set(values.map(value => Effects.tileRuleId(int(value, '图块编号不对'))))];
+    need(ids.every(id => id > 0 && palette.has(id)), '选中的图块不属于这张地图的图块集');
+    return ids;
+  }
+  function tileRulesView(ts, ids) {
+    const cells = ids.map(id => ({
+      id, flags: tileIds(id).map(tile => ts.flags?.[tile] || 0), rule: ts.rpgStudioTileRules?.[id] || {},
+    }));
+    return { tileset: ts.id, cells, templates,
+      hash: Maps.hashData([ts.tilesetNames, cells]) };
+  }
+  function settingsOf(body) {
+    const mask = int(body.mask ?? 0, '图块旗标不对'), bits = int(body.bits ?? 0, '图块旗标不对');
+    need(mask >= 0 && mask <= 0x7fff && bits >= 0 && bits <= 0x7fff && !(bits & ~mask), '图块旗标不对');
+    const changes = body.rule ?? {};
+    need(changes && typeof changes === 'object' && !Array.isArray(changes) &&
+      Object.keys(changes).every(key => ['blockLight', 'swim', 'interaction'].includes(key)), '图块规则不对');
+    const rule = { ...changes };
+    if ('blockLight' in rule) need(typeof rule.blockLight === 'boolean', '挡光设置不对');
+    if ('interaction' in rule) need(rule.interaction === '' || Object.hasOwn(templates, rule.interaction), '交互模板不对');
+    if (rule.swim != null) {
+      const image = views.checkImage({ characterName: rule.swim.name, characterIndex: rule.swim.index }, null);
+      need(image.characterName, '请选择泳姿行走图');
+      rule.swim = { name: image.characterName, index: image.characterIndex };
+    }
+    return { mask, bits, rule };
+  }
   function view(id) {
     const ts = (project.read('Tilesets.json') || [])[id];
     need(ts, '图块集 ' + id + ' 不存在');
@@ -24,8 +60,61 @@ module.exports = function (ctx) {
   return {
     get: {
       tileset: (T, q) => view(int(q('id'), '图块集编号不对')),
+      'map/tile-rules'(T, q) {
+        const map = project.map(int(q('map'), '地图编号不对'));
+        need(map, '找不到这张地图');
+        const ts = (project.read('Tilesets.json') || [])[map.tilesetId];
+        return tileRulesView(ts, selectedTiles(ts, String(q('ids') || '').split(',')));
+      },
     },
     post: {
+      'map/tile-rules'(T, b) {
+        const map = project.map(int(b.map, '地图编号不对'));
+        need(map && map.tilesetId === b.tileset, '地图使用的图块集已更改，请重新选择');
+        const { mask, bits, rule } = settingsOf(b);
+        const { result } = T.store.edit(['Tilesets.json'], docs => {
+          const ts = docs['Tilesets.json'][map.tilesetId];
+          const ids = selectedTiles(ts, b.ids);
+          need(tileRulesView(ts, ids).hash === b.hash, '所选图块已被修改，请重新打开设置');
+          const rules = { ...ts.rpgStudioTileRules };
+          if (mask) {
+            const flags = ts.flags ||= [];
+            while (flags.length < TM.ID.MAX) flags.push(0);
+            for (const id of ids) for (const tile of tileIds(id)) flags[tile] = ((flags[tile] || 0) & ~mask) | bits;
+          }
+          for (const id of ids) {
+            const next = { ...rules[id], ...rule };
+            for (const key of Object.keys(rule)) if (!next[key]) delete next[key];
+            if (Object.keys(next).length) rules[id] = next;
+            else delete rules[id];
+          }
+          if (Object.values(rules).some(value => value.blockLight || value.swim) && !ctx.workDataDir()) {
+            Effects.ensure(project.gameRoot(), ctx.backupsDir());
+          }
+          if (Object.keys(rules).length) ts.rpgStudioTileRules = rules;
+          else delete ts.rpgStudioTileRules;
+          return { flags: ts.flags || [], rules };
+        });
+        return result;
+      },
+      'map/vehicle'(T, b) {
+        const type = String(b.type || ''), map = int(b.map), x = int(b.x), y = int(b.y);
+        need(['boat', 'ship', 'airship'].includes(type), '请选择载具');
+        const m = project.map(map);
+        need(m && x >= 0 && y >= 0 && x < m.width && y < m.height, '载具位置在地图外');
+        T.store.edit(['System.json'], docs => {
+          const sys = docs['System.json'];
+          const vehicle = sys[type] ||= {};
+          if (b.image) {
+            const picture = views.checkImage(b.image, null);
+            vehicle.characterName = picture.characterName;
+            vehicle.characterIndex = picture.characterIndex;
+          }
+          need(vehicle.characterName, '请为载具选一张行走图');
+          Object.assign(vehicle, { startMapId: map, startX: x, startY: y });
+        });
+        return { type };
+      },
       'tileset/save'(T, b) {
         let id = b.id == null || b.id === '' || Number(b.id) === 0 ? 0 : int(b.id, '图块集编号不对');
         const names = b.names != null ? SLOTS.map((_, i) => String((b.names || [])[i] || '').trim()) : null;

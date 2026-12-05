@@ -129,8 +129,11 @@
   //   下层：第 1、2 层 → 阴影 → 上一格是桌子时的桌沿 → 第 3、4 层（带 ☆ 标志 0x10 的除外）
   //   上层：带 ☆ 的图块（在人物上面），按层的顺序最后画
   // data 读不到（地图外）= 0
-  function drawSpot(ctx, sheets, flags, data, w, h, x, y, dx, dy, s) {
-    const rd = (xx, yy, z) => (xx >= 0 && xx < w && yy >= 0 && yy < h ? data[(z * h + yy) * w + xx] || 0 : 0);
+  function drawSpot(ctx, sheets, flags, data, w, h, x, y, dx, dy, s, visibleLayers = 0b1111) {
+    const rd = (xx, yy, z) => {
+      if (xx < 0 || yy < 0 || xx >= w || yy >= h || (z < 4 && !(visibleLayers & (1 << z)))) return 0;
+      return data[(z * h + yy) * w + xx] || 0;
+    };
     const t0 = rd(x, y, 0), t1 = rd(x, y, 1), t2 = rd(x, y, 2), t3 = rd(x, y, 3), shadow = rd(x, y, 4), up1 = rd(x, y - 1, 1);
     const higher = id => !!(flags && (flags[id] & 0x10));
     const table = id => isA2(id) && !!(flags && (flags[id] & 0x80));
@@ -211,10 +214,13 @@
     return kindBase(kind) + shape;
   }
   // 改了一些格子之后：这些格子和周围一圈的自动元件都重算形状。返回 [[下标, 旧值, 新值], ...]
-  function refreshAuto(data, w, h, cells) {
+  function refreshAuto(data, w, h, cells, layers = [0, 1, 2, 3]) {
     const touched = new Set();
     const add = (nx, ny) => { if (nx >= 0 && ny >= 0 && nx < w && ny < h) touched.add(ny * w + nx); };
-    const isA4WallAt = (nx, ny) => { for (let z = 0; z < 4; z++) { const v = data[(z * h + ny) * w + nx]; if (isA4(v) && autoType(kindOf(v)) === 'wall') return true; } return false; };
+    const isA4WallAt = (nx, ny) => layers.some(z => {
+      const v = data[(z * h + ny) * w + nx];
+      return isA4(v) && autoType(kindOf(v)) === 'wall';
+    });
     for (const [x, y] of cells) {
       for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) add(x + dx, y + dy);
       // 墙要看「这一列是不是挂在天花板下面」：上面改了，下面整列墙（和它们左右的墙）都可能变
@@ -223,7 +229,7 @@
     const out = [];
     for (const c of touched) {
       const x = c % w, y = Math.floor(c / w);
-      for (let layer = 0; layer < 4; layer++) {
+      for (const layer of layers) {
         const i = (layer * h + y) * w + x;
         const v = autoShapeAt(data, w, h, layer, x, y);
         if (v !== data[i]) { out.push([i, data[i], v]); data[i] = v; }

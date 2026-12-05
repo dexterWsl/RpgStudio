@@ -25,16 +25,22 @@ async function render(o = {}) {
   document.title = r.name === 'projects' ? '选择游戏 · rpgStudio' : ((S.project && S.project.title) ? S.project.title + ' · rpgStudio' : 'rpgStudio');
   // 没有能打开的游戏时只有「工程」页能用
   if (!S.project && r.name !== 'projects') { if (PROJ) { location.hash = '#/projects'; return; } }
-  document.body.classList.remove('navopen');
+  setNavOpen(false);
+  if (r.name === 'ce' && S.tab !== 'ces') setTab('ces');
+  if (r.name === 'event') revealMap(Number(r.a));
   markNavLinks(r);
   markNav(r);
   // 小人的侧栏只在小人库里有用，离开就关掉（引用侧栏照旧跟着走）
   if (S.side && (S.side.kind === 'characters' || S.side.kind === 'faces') && r.name !== 'sprites') closeSide();
   const main = $('#main');
+  const scrollTop = o.map?.preserveView ? main.scrollTop : 0;
   main.scrollTop = 0;
   try {
     if (r.name === 'home') await viewHome(main);
-    else if (r.name === 'map') await viewMap(main, Number(r.a), r.b);
+    else if (r.name === 'map') {
+      await viewMap(main, Number(r.a), o.map?.mode ?? r.b, o.map);
+      if (o.map?.preserveView) main.scrollTop = scrollTop;
+    }
     else if (r.name === 'event') await viewEvent(main, Number(r.a), Number(r.b), Number(r.c || 0));
     else if (r.name === 'ce') await viewCe(main, Number(r.a));
     else if (r.name === 'names') await viewNames(main, r.a === 'var' ? 'var' : 'switch', r.b);
@@ -52,6 +58,7 @@ async function render(o = {}) {
     else if (r.name === 'quests') await viewQuests(main, r.a);
     else if (r.name === 'projects') await viewProjects(main, r.a);
     else if (r.name === 'assets') await viewAssets(main);
+    else if (r.name === 'tools') viewTools(main, r.a);
     else if (r.name === 'tilesets') await viewTilesets(main, r.a);
     else if (r.name === 'system') await viewSystem(main);
     else main.innerHTML = '<div class="page"><div class="empty">没有这个页面。<a href="#/">回到概览</a></div></div>';
@@ -91,22 +98,43 @@ async function loadMaps() {
   S.maps = m.maps; S.ces = c.ces;
   drawNav();
 }
+const navFilters = { maps: '', ces: '' };
+let lastNavMap = null;
 function setTab(t) {
-  S.tab = t; remember();
-  $$('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
+  if (S.tab !== t) {
+    const input = $('#navq');
+    navFilters[S.tab] = input.value;
+    input.value = navFilters[t];
+    S.tab = t;
+    remember();
+  }
   drawNav();
 }
+function chooseNavTab(tab) {
+  setTab(tab);
+  if (tab !== 'maps' || ['map', 'event'].includes(route().name)) return;
+  const root = S.maps.filter(m => !m.parentId).sort((a, b) => a.order - b.order)[0];
+  const id = (S.maps.find(m => m.id === lastNavMap) || root || S.maps[0])?.id;
+  if (id) location.hash = '#/map/' + id;
+}
 function drawNav() {
-  $$('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.tab === S.tab));
-  const q = $('#navq').value.trim().toLowerCase();
+  $$('.nav-browser-tabs button').forEach(b => {
+    const active = b.dataset.tab === S.tab;
+    b.classList.toggle('on', active);
+    b.setAttribute('aria-pressed', String(active));
+  });
+  $$('[data-nav-actions]').forEach(row => row.classList.toggle('hidden', row.dataset.navActions !== S.tab));
+  const filter = $('#navq');
+  filter.placeholder = S.tab === 'ces' ? '筛选公共事件' : '筛选地图';
+  filter.setAttribute('aria-label', filter.placeholder);
+  const q = filter.value.trim().toLowerCase();
   const box = $('#navlist');
   if (S.tab === 'ces') {
     const rows = (S.ces || []).filter(c => !q || (c.id + ' ' + c.name).toLowerCase().includes(q));
     box.innerHTML = `<div class="celist">${rows.map(c => `<a href="#/ce/${c.id}" data-ce="${c.id}" title="${esc(c.hint || c.triggerText || '')}">
       <span class="id num">${c.id}</span>${c.trigger ? `<span class="dot ${c.trigger === 1 ? 'auto' : 'par'}" title="${esc(c.triggerText)}"></span>` : ''}
       <span class="nm">${esc(c.name || '（未命名）')}</span><span class="ct faint num">${c.lines ? c.lines + ' 句' : ''}</span></a>`).join('')}</div>
-      <div style="padding:10px 4px"><button class="small" id="newCe">新建公共事件</button></div>`;
-    $('#newCe').onclick = newCeDialog;
+      ${rows.length ? '' : `<div class="nav-empty">${q ? '没有符合的公共事件' : '还没有公共事件'}</div>`}`;
   } else {
     const kids = new Map();
     for (const m of S.maps) { const k = m.parentId || 0; if (!kids.has(k)) kids.set(k, []); kids.get(k).push(m); }
@@ -125,10 +153,7 @@ function drawNav() {
         <span class="ct num">${m.lines ? `<i>${m.lines}</i> 句` : m.events ? m.events + ' 事件' : ''}</span></a>
         ${ch.length && open ? `<div class="kid">${ch.map(node).join('')}</div>` : ''}</div>`;
     };
-    box.innerHTML = `<div class="tree">${(kids.get(0) || []).map(node).join('') || '<div class="faint" style="padding:10px">没有地图</div>'}</div>
-      <div style="padding:10px 4px;display:flex;gap:6px;flex-wrap:wrap"><button class="small" id="newMapTop">新建地图</button><button class="small" id="newMapTemplate">地图模板</button></div>`;
-    $('#newMapTop').onclick = () => newMapDialog(0);
-    $('#newMapTemplate').onclick = () => newMapDialog(0, true);
+    box.innerHTML = `<div class="tree">${(kids.get(0) || []).map(node).join('') || `<div class="nav-empty">${q ? '没有符合的地图' : '还没有地图'}</div>`}</div>`;
     $$('[data-tw]', box).forEach(b => b.onclick = e => {
       e.preventDefault(); e.stopPropagation();
       const id = Number(b.dataset.tw);
@@ -138,60 +163,39 @@ function drawNav() {
   }
   markNav(route());
 }
-function savedNavGroup() {
-  try {
-    const raw = JSON.parse(localStorage.getItem('studio.nav') || '"base"');
-    if (raw === 'extra') return 'extra';
-    if (raw && typeof raw === 'object' && raw.extra && raw.base === false) return 'extra';
-  } catch { /* 记不住就停在基础 */ }
-  return 'base';
-}
-function showNavGroup(id, save) {
-  if (id !== 'extra') id = 'base';
-  $$('#navlinks .navgroup').forEach(g => g.classList.toggle('open', g.dataset.group === id));
-  $$('#navlinks .navswitch .navgroup-h').forEach(b => {
-    const on = b.dataset.group === id;
-    b.classList.toggle('on', on);
-    b.setAttribute('aria-selected', on ? 'true' : 'false');
-  });
-  if (save) localStorage.setItem('studio.nav', JSON.stringify(id));
+function setNavOpen(open) {
+  document.body.classList.toggle('navopen', open);
+  $('#navToggle').setAttribute('aria-expanded', String(open));
 }
 function markNavLinks(r) {
-  const key = r.name === 'names' ? (r.a === 'var' ? 'var' : 'switch') : (r.name === 'map' || r.name === 'event' ? 'map' : r.name);
-  let group = '';
+  const key = r.name === 'names' ? r.a : r.name;
   $$('#navlinks [data-k]').forEach(a => {
     const on = a.dataset.k === key;
     a.classList.toggle('on', on);
-    if (on) group = a.closest('.navgroup').dataset.group;
+    if (on) {
+      a.setAttribute('aria-current', 'page');
+      const group = a.closest('details');
+      if (group) group.open = true;
+    } else a.removeAttribute('aria-current');
   });
-  if (group && !$(`#navlinks .navgroup[data-group="${group}"]`).classList.contains('open')) showNavGroup(group, false);
 }
-function bindNavGroups() {
-  showNavGroup(savedNavGroup(), false);
-  $$('#navlinks .navswitch .navgroup-h').forEach(b => b.onclick = () => showNavGroup(b.dataset.group, true));
-  const navMaps = $('#navMaps');
-  if (navMaps) navMaps.onclick = () => {
-    setTab('maps');
-    const r = route();
-    if (r.name === 'map' || r.name === 'event') return;
-    const roots = (S.maps || []).filter(m => !m.parentId).sort((a, b) => a.order - b.order);
-    const id = (roots[0] || (S.maps || [])[0])?.id;
-    if (id) location.hash = '#/map/' + id;
-  };
-}
-bindNavGroups();
 function markNav(r) {
-  $$('#navlist a').forEach(a => a.classList.toggle('on', !!(
-    (a.dataset.map && (r.name === 'map' || r.name === 'event') && Number(a.dataset.map) === Number(r.a)) ||
-    (a.dataset.ce && r.name === 'ce' && Number(a.dataset.ce) === Number(r.a)))));
+  $$('#navlist a').forEach(a => {
+    const active = Number(a.dataset.map) === Number(r.a) && ['map', 'event'].includes(r.name) ||
+      Number(a.dataset.ce) === Number(r.a) && r.name === 'ce';
+    a.classList.toggle('on', active);
+    if (active) a.setAttribute('aria-current', 'page');
+    else a.removeAttribute('aria-current');
+  });
 }
 // 打开某张地图时，把它的上级都展开
 function revealMap(id) {
   const byId = new Map(S.maps.map(m => [m.id, m]));
   let x = byId.get(id), changed = false;
+  if (x) lastNavMap = id;
   while (x && x.parentId) { if (!S.open.has(x.parentId)) { S.open.add(x.parentId); changed = true; } x = byId.get(x.parentId); }
-  if (S.tab !== 'maps') { S.tab = 'maps'; changed = true; }
-  if (changed) { remember(); drawNav(); }
+  if (S.tab !== 'maps') setTab('maps');
+  else if (changed) { remember(); drawNav(); }
 }
 
 // ---------- 右栏：引用 ----------

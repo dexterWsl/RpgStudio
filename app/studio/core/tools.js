@@ -27,6 +27,7 @@ const { createPluginArgs } = require('./pluginargs.js');
 const layered = require('./layered-portrait.js');
 const layeredCues = require('./layered-cues.js');
 const stagePlugin = require('./stage.js');
+const mapEffects = require('./map-effects.js');
 const mapEnemies = require('./map-enemies.js');
 const { isImmunityCommand } = require('./encounter-commands.js');
 const shop = require('./shop.js');
@@ -126,6 +127,9 @@ function createTools(o) {
     if (lists.some(row => pageConditions.extraOf(row.conditions).length)) pageConditions.activate(o, include('System.json'));
     if (lists.some(({ list }) => list?.some(c => layeredCues.read(c) || c.code === 231 && layered.readPicture(c.parameters[1])))) layered.ensure(o);
     if (o.workDataDir?.() && lists.some(({ list }) => stagePlugin.wants(list))) include('System.json')[stagePlugin.KEY] = true;
+    if (!o.workDataDir?.() && lists.some(({ list }) => list?.some(c => ['light', 'lightRange'].includes(stagePlugin.parseCmd(c)?.cmd)))) {
+      mapEffects.ensure(project.gameRoot(), o.backupsDir?.());
+    }
     if (lists.some(({ list }) => list?.some(isImmunityCommand))) {
       mapEnemies.activate(o, include('System.json'));
     }

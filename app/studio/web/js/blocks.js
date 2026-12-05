@@ -22,7 +22,7 @@ const BLK_CAT = {
   图: 'stage', CG: 'stage', cg: 'stage', 显示图片: 'stage', 清图: 'stage', 清除图片: 'stage', 关闭图片: 'stage', 关图: 'stage', 不要图: 'stage', 立绘: 'stage', 退场: 'stage', 字幕: 'stage',
   飘字: 'move', 移动: 'move', 动作: 'move', 行走图: 'move', 透明: 'move', 气泡: 'move', 消失: 'move',
   音乐: 'sound', 停音乐: 'sound', 环境音: 'sound', 停环境音: 'sound', 音效: 'sound',
-  等待: 'screen', 淡出: 'screen', 淡入: 'screen', 色调: 'screen', 震动: 'screen', 闪光: 'screen', 天气: 'screen', 镜头: 'screen', 回到标题: 'screen',
+  等待: 'screen', 淡出: 'screen', 淡入: 'screen', 色调: 'screen', 震动: 'screen', 闪光: 'screen', 天气: 'screen', 光源范围: 'screen', 光源: 'screen', 图层: 'screen', 镜头: 'screen', 回到标题: 'screen',
   插件: 'code', 原样: 'keep',
 };
 const BLK_CONTAINER = new Set(['branch', 'if', 'else', 'cancel', 'loop', 'nif', 'nelse', 'khead']);
@@ -47,7 +47,7 @@ function blkKind(s) {
   if (/^[#＃]\s*(?:否则|不然)\s*$/.test(s)) return 'nelse';
   if (/^[#＃]\s*(?:如果|条件)[\s:：]*\S/.test(s)) return 'nif';
   if (/^[#＃]\s*原样/.test(s)) return 'keep';
-  if (/^[#＃]/.test(s)) return 'cmd';
+  if (/^[#＃]|^[@＠]\s*音效(?:\s|$)/.test(s)) return 'cmd';
   if (/^[＋+]/.test(s)) return 'more';
   return 'say';
 }
@@ -208,6 +208,8 @@ function mountBlocks(host, ed) {
     return { who, map: pre.join(' '), x: Number(toks[k]), y: Number(toks[k + 1]), dir, steps: post.join(' ') };
   }
   function chip(inner) {
+    const bgm = /^[@＠]\s*音效\s+(.+)$/.exec(inner);
+    if (bgm) return { verb: '场景音乐', rest: bgm[1], cat: 'sound', html: `<span class="ck">场景音乐</span><span class="cv">${esc(bgm[1])}</span>` };
     const m = /^[#＃]\s*([^\s:：]+)[\s:：]*([\s\S]*)$/.exec(inner) || [null, inner.replace(/^[#＃]/, ''), ''];
     let verb = m[1], rest = m[2];
     // 「#图片2」这种没空格的：认得出的词放前面
@@ -218,6 +220,10 @@ function mountBlocks(host, ed) {
       const t = tpParts(rest);
       if (t) v = `${t.who ? `<b>${esc(t.who)}</b> 演 · ` : ''}→ ${esc(t.map)} <span class="cxy">(${t.x}, ${t.y})</span>${t.dir ? ' · 朝' + t.dir : ''}${t.steps ? ' · 到了 ' + esc(t.steps) : ''}`;
     } else if (verb === '场景') v = '▶ ' + esc(rest);
+    else if (verb === '图层') {
+      const lm = /^([1-4])\s+(显示|隐藏)$/.exec(rest.trim());
+      if (lm) v = `第 ${lm[1]} 层 · ${lm[2]}`;
+    }
     return { verb, rest, cat, html: `<span class="ck">${esc(verb)}</span>${v ? `<span class="cv">${v}</span>` : ''}` };
   }
 
@@ -470,7 +476,8 @@ function mountBlocks(host, ed) {
         else toast(parsed.error || '找不到这个开关或变量', true);
       } catch (error) { toast(error.message, true); }
     }]);
-    if (['图', 'CG', 'cg', '显示图片'].includes(c.verb)) items.push(['换一张图…', async () => { const n = await pickDialog('换一张图', 'images?sub=pictures', true); if (n) replace('#图 ' + n); }]);
+    if (['光源', '光源范围', '图层'].includes(c.verb)) items.push(['重新选择光源或图层…', async () => { const line = await lightControlDialog(ed.mapId); if (line) replace(line); }]);
+    if (['图', 'CG', 'cg', '显示图片'].includes(c.verb)) items.push(['换一张图…', async () => { const n = await pickPictureDialog('换一张图'); if (n) replace('#图 ' + n); }]);
     items.push(['改成文字（直接改这一行）', () => rawEdit(i)], ['删掉这一行', () => del(i)]);
     menu(el, items);
   }
@@ -715,6 +722,35 @@ function mountBlocks(host, ed) {
     const el = host.querySelector(`.bk[data-i="${r.i}"]`);
     if (el) { el.hidden = false; el.classList.add('bad'); el.scrollIntoView({ block: 'center' }); }
   }
+  function focusLine(lineIdx, focusInput = false) {
+    if (!(lineIdx >= 0 && lineIdx < rows.length)) return;
+    let unfolded = false;
+    for (const r of rows) {
+      if (r.end != null && lineIdx > r.i && lineIdx < r.end && folded.has(r.key)) {
+        folded.delete(r.key);
+        unfolded = true;
+      }
+    }
+    if (unfolded) draw();
+    select(lineIdx);
+    const el = host.querySelector(`.bk[data-i="${lineIdx}"]`);
+    if (!el) return;
+    el.hidden = false;
+    $$('.bk.pl-flash', host).forEach(x => x.classList.remove('pl-flash'));
+    el.classList.add('pl-flash');
+    setTimeout(() => el.classList.remove('pl-flash'), 1800);
+    el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    if (focusInput) {
+      const t = el.querySelector('.bk-text[data-edit]');
+      if (t) {
+        t.focus({ preventScroll: true });
+        const rg = document.createRange();
+        rg.selectNodeContents(t);
+        rg.collapse(false);
+        const s = getSelection(); s.removeAllRanges(); s.addRange(rg);
+      }
+    }
+  }
   reload();
-  return { insert, reload, flag, undo, clean, destroy: closeMenu };
+  return { insert, reload, flag, undo, clean, focusLine, destroy: closeMenu };
 }

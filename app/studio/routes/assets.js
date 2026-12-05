@@ -12,6 +12,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { need, UserError } = require('../lib/util.js');
 const { listZip, extractEntry } = require('../core/zip.js');
+const { validName } = require('../core/audio-cues.js');
 
 const IMG_SUBS = ['pictures', 'characters', 'faces', 'tilesets', 'parallaxes', 'battlebacks1', 'battlebacks2', 'enemies', 'sv_actors', 'sv_enemies', 'animations', 'system', 'titles1', 'titles2'];
 const AUDIO_SUBS = ['bgm', 'bgs', 'me', 'se'];
@@ -224,6 +225,21 @@ module.exports = function (ctx) {
         return { kind, rows };
       },
       'assets/staging': (T, q) => staging(String(q('id') || '')),
+      'assets/audio'(T, q) {
+        const sub = q('sub'), name = q('name');
+        need(['bgm', 'se'].includes(sub) && validName(name), '音频名称不对');
+        const file = findAudio(sub, name);
+        if (!file) throw new UserError('找不到音频「' + name + '」', { status: 404 });
+        let body = fs.readFileSync(file);
+        if (body.subarray(0, 16).equals(FAKE)) {
+          const key = Buffer.from(String(project.sys().encryptionKey || ''), 'hex');
+          need(key.length === 16, '无法试听加密音频「' + name + '」');
+          body = body.subarray(16);
+          for (let i = 0; i < Math.min(16, body.length); i++) body[i] ^= key[i];
+        }
+        const type = /\.(?:ogg_?|rpgmvo)$/i.test(file) ? 'audio/ogg' : 'audio/mp4';
+        return { raw: { type, headers: { 'cache-control': 'no-store' }, body } };
+      },
       'assets/file'(T, q) {
         const f = inStage(q('id'), q('path'));
         need(fs.existsSync(f), '文件不存在');

@@ -37,6 +37,7 @@
 const EDITABLE = new Set([101, 401, 231, 235, 230, 121, 122, 126, 201, 221, 222, 223, 225, 241, 242, 245, 246, 250, 213, 117, 211, 322, 214, 123, 354, 204, 224, 236]);
 // 演出插件（#飘字 #动作）的插件指令，连同后面「谁 = …」那几行续行，也能放进编辑框
 const { isStageCmd } = require('./stage.js');
+const { BGM_LINE, formatVoice, splitVoice, voiceBefore, voiceCommand } = require('./audio-cues.js');
 const { basicCodes, isQuestCommand } = require('./gameplay-commands.js');
 const { isImmunityCommand } = require('./encounter-commands.js');
 const { readShop, carryStockId, sameShop, shopStart, shopEnd } = require('./shop.js');
@@ -123,7 +124,7 @@ function pictureRules(opts = {}) {
       while (k >= 0 && list[k].code === 605) k--;
       return list[k]?.code === 302 && list[k].indent === c.indent;
     }
-    return EDITABLE.has(c.code) || gameplayCodes.has(c.code) || immunityAt(list, i) || shopAt(list, i) || stageAt(list, i) || pluginAt(list, i) ||
+    return EDITABLE.has(c.code) || (c.code === 108 && !!voiceBefore(list, i + 1)) || gameplayCodes.has(c.code) || immunityAt(list, i) || shopAt(list, i) || stageAt(list, i) || pluginAt(list, i) ||
       ((isClearAll(c) || layeredCue.read(c)) && list[i + 1]?.code !== 655);
   };
   const picApply = (st, c) => {
@@ -188,7 +189,7 @@ function segmentText(text, gameCondition = () => false) {
       segs.push(cur = { kind: 'orphan', text: '＋' + content });
       continue;
     }
-    if (/^[#＃]/.test(t)) {
+    if (/^[#＃]/.test(t) || BGM_LINE.test(t)) {
       if (/^[#＃]\s*选项[\s:：]/.test(t)) { segs.push(cur = { kind: 'choice', text: t }); continue; }
       if (cur && cur.kind === 'choice' && /^[#＃]\d+(\s|$)/.test(t)) { cur.text += '\n' + t; continue; }
       segs.push(cur = { kind: 'mark', text: t });
@@ -244,7 +245,7 @@ function createMerger(ctx) {
   const OTHER_KIND = { 231: 'pic', 235: 'clear', 355: 'clear', 230: 'wait', 121: 'switch', 122: 'var', 126: 'item', 201: 'transfer',
     221: 'fade', 222: 'fade', 223: 'tint', 225: 'shake', 241: 'bgm', 242: 'bgm', 245: 'bgs', 246: 'bgs', 250: 'se', 213: 'balloon', 117: 'call', 211: 'transparent', 322: 'look', 214: 'erase', 123: 'selfsw', 354: 'title',
     204: 'camera', 224: 'flash', 236: 'weather' };
-  const STAGING = new Set(['fade', 'tint', 'shake', 'bgm', 'bgs', 'se', 'balloon', 'caption', 'call', 'settlement', 'transparent', 'look', 'erase', 'selfsw', 'title', 'camera', 'flash', 'weather', 'float', 'speech', 'act', 'plugin', 'gameplay', 'layeredCue']);
+  const STAGING = new Set(['fade', 'tint', 'shake', 'bgm', 'sceneBgm', 'bgs', 'se', 'balloon', 'caption', 'call', 'settlement', 'transparent', 'look', 'erase', 'selfsw', 'title', 'camera', 'flash', 'weather', 'mapLight', 'mapLightRange', 'mapTileLayer', 'float', 'speech', 'act', 'plugin', 'gameplay', 'layeredCue']);
 
   // 一条非台词指令在编辑框里的那一行；确认「这一行再解析回去」能得到同样的核心内容，否则写成 #原样
   function otherLine(c) {
@@ -318,10 +319,12 @@ function createMerger(ctx) {
     let i = first;
     while (i <= last) {
       const c = list[i];
-      if (c.code === 101 || c.code === 401) {
+      const voice = c.code === 108 && voiceBefore(list, i + 1);
+      if (voice || c.code === 101 || c.code === 401) {
         const raw = [];
         let head = null;
-        if (c.code === 101) { head = c; raw.push(c); i++; }
+        if (voice) raw.push(list[i++]);
+        if (list[i].code === 101) { head = list[i++]; raw.push(head); }
         const lines = [];
         while (i <= last && list[i].code === 401) { lines.push(String(list[i].parameters[0] ?? '')); raw.push(list[i]); i++; }
         const speakerRaw = head ? String(head.parameters[4] || '') : '';
@@ -329,13 +332,13 @@ function createMerger(ctx) {
         // 旁白的第一行如果是空的、带冒号、或以 # ＋ ■ │ 开头，前面加「：」表示「这是旁白」，免得被当成名字或标记
         const shown = lines.map(expandN);   // 编辑框里显示角色名，不显示 \N[n]
         const first = shown.length ? shown[0] : '';
-        const narrEsc = !speaker && (first === '' || /^\s*[#＃＋+■│：:]/.test(first) || /^\s*[^：:]{1,12}[：:]/.test(first));
+        const narrEsc = !speaker && (first === '' || BGM_LINE.test(first.trim()) || /^\s*[#＃＋+■│：:]/.test(first) || /^\s*[^：:]{1,12}[：:]/.test(first));
         const text0 = speaker ? speaker + '：' + first : (narrEsc ? '：' : '') + first;
-        let text = text0 + shown.slice(1).map(l => '\n＋' + l).join('');
+        let text = formatVoice(text0, voice) + shown.slice(1).map(l => '\n＋' + formatVoice(l)).join('');
         if (text != null && /\n/.test(lines.join(''))) text = null;   // 台词里本身带换行：编辑框表达不了
         // 画面中间暗底、没有名字没有头像 = 字幕
         const hp = head ? head.parameters : null;
-        if (hp && !hp[0] && hp[2] === 1 && hp[3] === 1 && !speakerRaw && lines.length && lines.length <= 4 && text != null && ctx.stagingLine) {
+        if (!voice && hp && !hp[0] && hp[2] === 1 && hp[3] === 1 && !speakerRaw && lines.length && lines.length <= 4 && text != null && ctx.stagingLine) {
           const cap = '#字幕 ' + shown.map(l => l.replace(/^　+/, '')).join('｜');
           let it = null;
           try { it = (ctx.parseScript(cap) || [])[0]; } catch { }
@@ -437,7 +440,7 @@ function createMerger(ctx) {
       let want = B[j].kind === 'say' ? 'say' : null;
       if (B[j].kind === 'mark') {
         let it = null;
-        try { it = (ctx.parseScript(B[j].text) || [])[0]; } catch { }
+        try { it = (ctx.parseScript(B[j].text, { mapId: opts.mapId || 0 }) || [])[0]; } catch { }
         if (it && it.type !== 'say') want = shopCommand(it.commands?.[0]) ? 'shop' : it.type;
         B[j].item = it;
       }
@@ -480,20 +483,24 @@ function createMerger(ctx) {
       const pos = tpl ? A.indexOf(tpl) : (seg.gapPos ?? A.length);
       if (seg.kind === 'orphan') throw new Error('「＋」开头的行要接在一句台词后面：' + seg.text);
       if (seg.kind === 'say') {
-        const { speaker, text: first } = nameBox ? parseSayLine(seg.first, tpl, knownSpeaker) : parseNarration(seg.first);
+        const spoken = [seg.first, ...seg.lines].map(splitVoice);
+        const voices = spoken.filter(line => line.voice);
+        if (voices.length > 1) throw new Error('一个对话框只绑定一段配音');
+        const { speaker, text: first } = nameBox ? parseSayLine(spoken[0].text, tpl, knownSpeaker) : parseNarration(spoken[0].text);
         // 名字换回 \N[n]：这句原来是 \N[n] 的换回去；原来写的就是名字的保持名字；新句子按这一页的习惯
         const nmap = new Map(tpl ? tokensOf(tpl.lines) : []);
         const tplRaw = tpl ? tpl.lines.join('\n') : '';
         for (const [n, t] of (opts.nameMap || tokensOf(A.filter(a => a.kind === 'say').flatMap(a => a.lines)))) if (!nmap.has(n) && !tplRaw.includes(n)) nmap.set(n, t);
-        const lines = [first, ...seg.lines].map(t => toRaw(t, nmap));
+        const lines = [first, ...spoken.slice(1).map(line => line.text)].map(t => toRaw(t, nmap));
         if (lines.some(l => l.length > 500)) throw new Error('有一句超过 500 字，拆成几句吧');
         const speakerRaw = tpl && tpl.head && tpl.speaker === speaker ? tpl.speakerRaw : speakerRawFor(speaker, pos);
         const style = styleFor(tpl, speakerRaw, pos);
+        if (voices.length) emit([voiceCommand(voices[0].voice, ind)]);
         emit([{ code: 101, indent: ind, parameters: nameBox ? [...style, speakerRaw] : style }, ...lines.map(t => ({ code: 401, indent: ind, parameters: [t] }))]);
         continue;
       }
       if (seg.kind === 'choice' || seg.kind === 'flow') {
-        const items = ctx.parseScript(seg.text);
+        const items = ctx.parseScript(seg.text, { mapId: opts.mapId || 0 });
         const want = seg.kind === 'flow' ? 'if' : 'choice';
         if (items.length !== 1 || items[0].type !== want) {
           throw new Error(seg.kind === 'flow'
@@ -505,7 +512,7 @@ function createMerger(ctx) {
       }
       // # 标记
       if (seg.text.startsWith(KEEP.trim())) throw new Error('「#原样」行只能删除或挪位置，不能改内容：' + seg.text);
-      const it = seg.item || (ctx.parseScript(seg.text) || [])[0];
+      const it = seg.item || (ctx.parseScript(seg.text, { mapId: opts.mapId || 0 }) || [])[0];
       if (!it || it.type === 'say') throw new Error('看不懂这一行：' + seg.text + '。请在「写法」查看可用的指令。');
       if (it.type === 'bust' || it.type === 'unbust') {
         const commands = it.type === 'bust' ? ctx.bustCommands(it, st) : ctx.unbustCommands(it, st);
@@ -661,6 +668,7 @@ function createMerger(ctx) {
   //   多出来的是新选项，少了的是删掉的选项（连同里面所有指令）。选项变了就重写选项列表、分支编号，取消 / 默认选项跟着挪。
   function _mergeList(list, text, opts = {}) {
     const scene = opts.scene != null ? !!opts.scene : isSceneList(list);   // 场景（公共事件带场景标记）里才能 #扮演、#传送 选人
+    const mapId = Number(opts.mapId) || 0;
     list = list || [];
     const al = opts.analysis || analyzeList(list, opts);
     const nameMap = tokensOf(list.filter(c => c.code === 401).map(c => c.parameters[0]));
@@ -908,10 +916,10 @@ function createMerger(ctx) {
     const emitPart = k => {
       const t = parts[k].join('\n'), r = runOf[k];
       const pic = al.single ? undefined : picState(out);
-      if (r) out.push(...merge(list.slice(r.run.start, r.run.end + 1), t, { analysis: r.an, indent: r.run.indent, pic, nameMap, scene }).list);
+      if (r) out.push(...merge(list.slice(r.run.start, r.run.end + 1), t, { analysis: r.an, indent: r.run.indent, pic, nameMap, scene, mapId }).list);
       else if (t.trim()) {
         if (afterHead) throw new Error('「#选项」下面不能直接写内容，要写在某个「■ 选了「…」」下面');
-        out.push(...merge([], t, { indent: ctxInd, pic, nameMap, scene }).list);
+        out.push(...merge([], t, { indent: ctxInd, pic, nameMap, scene, mapId }).list);
       }
     };
     emitPart(0);

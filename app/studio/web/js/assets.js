@@ -1,8 +1,11 @@
 'use strict';
 // 导入素材包：拖进 zip / 一堆图片和声音（可以连文件夹）→ 看分类、改名字 → 导入
-const SUB_LABEL = {
+const IMAGE_SUB_LABEL = {
   pictures: '图片（立绘 / CG）', characters: '行走图', faces: '头像', tilesets: '图块', parallaxes: '远景', battlebacks1: '战斗背景 1', battlebacks2: '战斗背景 2',
   enemies: '敌人', sv_actors: '横版角色', sv_enemies: '横版敌人', animations: '动画', system: '系统图', titles1: '标题图 1', titles2: '标题图 2',
+};
+const SUB_LABEL = {
+  ...IMAGE_SUB_LABEL,
   bgm: '背景音乐 BGM', bgs: '环境音 BGS', me: '音乐效果 ME', se: '音效 SE', movies: '视频',
 };
 const PROBLEM = { needPng: '会先转成 PNG', bad: '不是能用的图片', encryptedAudio: '加密的声音不能导入', audioFormat: 'RPG Maker 只认 ogg / m4a', cloudAudio: '云端暂时只能导入图片' };
@@ -24,7 +27,7 @@ async function droppedFiles(dt) {
 
 async function viewAssets(main) {
   main.innerHTML = `<div class="page wide">
-    <div class="titlebar"><h1>导入素材</h1><span class="dim">图片、行走图、头像、图块、声音……先看分到哪里，再导入</span></div>
+    <div class="titlebar"><h1>导入素材</h1><span class="sp"></span><a class="small" href="#/tools">素材处理工具</a></div>
     <div class="drop big" id="asDrop" tabindex="0" role="button" aria-label="选要导入的素材">
       <span>把<b>素材包 zip</b>、一堆图片 / 声音、或者整个文件夹拖到这里</span>
       <span class="faint">也可以 <button type="button" class="linkbtn" id="asPick">选文件</button> 或 <button type="button" class="linkbtn" id="asPickDir">选文件夹</button></span>
@@ -217,7 +220,11 @@ function drawStaging() {
         <span class="asinfo"><span class="aspath" title="${esc(f.path)}">${esc(f.path)}</span><span class="faint">${f.w ? f.w + '×' + f.h + ' · ' : ''}${fmtBytes(f.size)}${f.encrypted ? ' · 加密的' : ''}${ok && f.why ? ' · ' + esc(f.why) : ''}</span></span>
         ${ok ? `<select aria-label="分到">${subsOf(f).map(s => `<option value="${s}" ${s === p.sub ? 'selected' : ''}>${esc(SUB_LABEL[s] || s)}</option>`).join('')}</select>
         <input class="asname" value="${esc(p.name)}" aria-label="导入后的名字">` : `<span class="asprob">${esc(f.kind === 'other' ? '不是素材，不导入' : PROBLEM[f.problem] || '')}</span><span></span>`}
-        <span class="asstat">${ok && f.problem === 'needPng' ? '<span class="tag">转 PNG</span>' : ''}<span class="tag warn as-duplicate ${ok && hasConflict(f) ? '' : 'hidden'}">同名</span></span>
+        <span class="asstat">
+          ${ok && f.kind === 'image' ? `<button type="button" class="quiet small as-edit ${p.sub === 'pictures' ? '' : 'hidden'}">${p.processed ? '重新处理 CG' : '处理 CG'}</button>` : ''}
+          ${ok && f.problem === 'needPng' ? '<span class="tag">转 PNG</span>' : ''}
+          <span class="tag warn as-duplicate ${ok && hasConflict(f) ? '' : 'hidden'}">同名</span>
+        </span>
       </div>`;
     }).join('') || '<div class="empty" style="border:0">没有</div>'}</div>
     <div id="asResult"></div>`;
@@ -250,8 +257,20 @@ function drawStaging() {
   }
   $$('#asF button').forEach(b => { b.classList.toggle('on', b.dataset.f === AS.filter); b.onclick = () => { AS.filter = b.dataset.f; drawStaging(); }; });
   $$('.asrow', box).forEach(row => {
+    const stage = AS;
     const f = fileByPath.get(row.dataset.p);
-    const p = AS.pick.get(row.dataset.p);
+    const p = stage.pick.get(row.dataset.p);
+    const edit = $('.as-edit', row);
+    if (edit) edit.onclick = () => editImportedImage({
+      url: '/api/studio/assets/file?id=' + enc(stage.id) + '&path=' + enc(f.path),
+      name: p.name,
+      onImported: name => {
+        p.on = false;
+        p.processed = name;
+        if (!stage.pictureNames.includes(name)) stage.pictureNames.push(name);
+        if (AS === stage && $('#asBody')) { drawStaging(); loadLib(true); }
+      },
+    }).catch(error => toast(error.message, true));
     const updateConflict = () => {
       $('.as-duplicate', row).classList.toggle('hidden', !usable(f) || !hasConflict(f));
       updateGo();
@@ -261,6 +280,7 @@ function drawStaging() {
     const sel = $('select', row);
     if (sel) sel.onchange = () => {
       p.sub = sel.value;
+      edit?.classList.toggle('hidden', p.sub !== 'pictures');
       // 单人行走图名字要以 $ 开头
       if (p.sub === 'characters' && !/^[!$]/.test(p.name) && f.w && f.w % 12 && f.w % 3 === 0) {
         p.name = '$' + p.name;
@@ -286,16 +306,40 @@ function drawStaging() {
   $('#asGo').onclick = commitAssets;
 }
 
+async function imageToPng(blob) {
+  if (blob.type === 'image/png') return blob;
+  const bmp = await createImageBitmap(blob);
+  try {
+    const cv = document.createElement('canvas'); cv.width = bmp.width; cv.height = bmp.height;
+    cv.getContext('2d').drawImage(bmp, 0, 0);
+    const png = await new Promise(res => cv.toBlob(res, 'image/png'));
+    if (!png) throw new Error('无法将这张图片转换成 PNG');
+    return png;
+  } finally { bmp.close(); }
+}
+
 // jpg / webp：浏览器里画到画布上转成 PNG，再放回暂存区
 async function toPng(path) {
   const blob = await (await fetch('/api/studio/assets/file?id=' + enc(AS.id) + '&path=' + enc(path))).blob();
-  const bmp = await createImageBitmap(blob);
-  const cv = document.createElement('canvas'); cv.width = bmp.width; cv.height = bmp.height;
-  cv.getContext('2d').drawImage(bmp, 0, 0);
-  const png = await new Promise(res => cv.toBlob(res, 'image/png'));
+  const png = await imageToPng(blob);
   const rel = path.replace(/\.[^./]+$/, '') + '.png';
   await uploadFile('/api/studio/upload/assets?id=' + AS.id + '&name=' + enc(rel), png);
   return rel;
+}
+
+async function importImage(blob, sub, name) {
+  const png = await imageToPng(blob);
+  const path = 'image.png';
+  const { id } = await uploadFile('/api/studio/upload/assets?name=' + path, png);
+  try {
+    const result = await api('assets/commit', { id, files: [{ path, sub, name, conflict: 'rename' }] });
+    if (!result.done.length) throw new Error(result.failed[0]?.error || '图片导入失败');
+    AL.rows.img = null;
+    return result.done[0].name;
+  } catch (error) {
+    await api('assets/discard', { id }).catch(() => {});
+    throw error;
+  }
 }
 
 async function commitAssets() {

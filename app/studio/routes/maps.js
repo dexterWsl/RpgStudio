@@ -14,7 +14,42 @@ module.exports = function (ctx) {
   const V = ctx.views;
   const ensureEffects = () => { if (!ctx.workDataDir()) Effects.ensure(project.gameRoot(), backupsDir()); };
   const terrainOf = m => Effects.readTerrain(m.note, m.width, m.height);
-  const mapHash = (m, terrain) => Maps.hashData([m.width, m.height, m.data, terrain]);
+  const passageOf = m => Effects.readPassage(m.note, m.width, m.height);
+  const lightModeOf = m => m.rpgStudioLightMode === 'flashlight' ? 'flashlight' : 'circle';
+  const lightsOf = Effects.readLights;
+  const mapHash = (m, terrain = terrainOf(m), passage = passageOf(m)) => {
+    const layers = [m.width, m.height, m.data, terrain];
+    const lights = lightsOf(m);
+    // 空通行层和空光源列表沿用旧摘要。
+    if (passage.length) layers.push(passage);
+    if (lights.length) layers.push(lights);
+    return Maps.hashData(layers);
+  };
+  function writeLights(m, lights) {
+    if (lights.length) m.rpgStudioLights = lights;
+    else delete m.rpgStudioLights;
+    delete m.rpgStudioLightRadius;
+    delete m.rpgStudioLightMode;
+  }
+  function writeLayerNames(m, names) {
+    const normalized = Effects.normalizeLayerNames(names);
+    if (normalized.some(Boolean)) m.rpgStudioLayerNames = normalized;
+    else delete m.rpgStudioLayerNames;
+    return normalized;
+  }
+  function resizeMapLayers(m, width, height, dx = 0, dy = 0) {
+    const terrain = terrainOf(m), passage = passageOf(m);
+    const resize = (data, layers) => Maps.resizeData(data, m.width, m.height, width, height, dx, dy, layers);
+    if (terrain.length) m.note = Effects.writeTerrain(m.note, width, resize(terrain, 1));
+    if (passage.length) m.note = Effects.writePassage(m.note, width, resize(passage, 1));
+    if (Array.isArray(m.rpgStudioLights)) {
+      const lights = lightsOf(m).map(light => light.target === 'player' ? light : { ...light, x: light.x + dx, y: light.y + dy });
+      writeLights(m, lights.filter(light => Effects.validLight(light, width, height)));
+    }
+    m.data = resize(m.data || [], 6);
+    m.width = width;
+    m.height = height;
+  }
   const sameWeather = (a, b) => b && a.type === b.type && a.power === b.power && a.frames === b.frames;
   function mapView(T, id) {
     const m = project.map(id);
@@ -36,7 +71,7 @@ module.exports = function (ctx) {
     return {
       id, name: info.name || '', displayName: m.displayName || '', width: m.width, height: m.height,
       tileset: project.label('tileset', m.tilesetId), parallax: m.parallaxName || '', note,
-      weather: Effects.readWeather(m.note), lightRadius: m.rpgStudioLightRadius || 0,
+      weather: Effects.readWeather(m.note), layerNames: Effects.readLayerNames(m), lightRadius: m.rpgStudioLightRadius || 0, lightMode: lightModeOf(m), lights: lightsOf(m), lightRanges: true,
       bgm: (m.autoplayBgm && m.bgm && m.bgm.name) || '',
       props: { name: info.name || '', displayName: m.displayName || '', width: m.width, height: m.height, tilesetId: m.tilesetId, autoplayBgm: !!m.autoplayBgm, bgmName: (m.bgm && m.bgm.name) || '', bgsName: (m.autoplayBgs && m.bgs && m.bgs.name) || '', parallaxName: m.parallaxName || '', note, parentId: info.parentId || 0 },
       children: project.mapList().filter(x => x.parentId === id).length,
@@ -48,7 +83,8 @@ module.exports = function (ctx) {
   // ---------- 地图编辑 ----------
   function tilesetOf(id) {
     const ts = (project.read('Tilesets.json') || [])[id];
-    return ts ? { id: ts.id, name: ts.name || '', mode: ts.mode || 0, names: (ts.tilesetNames || []).map(n => (n && String(n).trim()) || ''), flags: ts.flags || [] } : null;
+    return ts ? { id: ts.id, name: ts.name || '', mode: ts.mode || 0, names: (ts.tilesetNames || []).map(n => (n && String(n).trim()) || ''),
+      flags: ts.flags || [], tileRules: ts.rpgStudioTileRules || {} } : null;
   }
   function mapTiles(id) {
     const m = project.map(id);
@@ -56,8 +92,9 @@ module.exports = function (ctx) {
     const ts = tilesetOf(m.tilesetId);
     const missing = ts ? ts.names.filter(n => n && !project.findImage('tilesets', n)) : [];
     const parallax = { name: m.parallaxName || '', show: !!m.parallaxShow, found: !!(m.parallaxName && project.findImage('parallaxes', m.parallaxName)) };
-    const terrain = terrainOf(m);
-    return { id, width: m.width, height: m.height, data: m.data || [], terrain, hash: mapHash(m, terrain), tileset: ts, missing, parallax, scrollType: m.scrollType || 0, resizeLimit: Maps.MAX_SIZE };
+    const terrain = terrainOf(m), passage = passageOf(m);
+    return { id, width: m.width, height: m.height, data: m.data || [], terrain, passage, layerNames: Effects.readLayerNames(m), lights: lightsOf(m), lightRanges: true,
+      hash: mapHash(m, terrain, passage), tileset: ts, missing, parallax, scrollType: m.scrollType || 0, resizeLimit: Maps.MAX_SIZE };
   }
   const tilesetList = () => (project.read('Tilesets.json') || []).filter(t => t && t.id > 0).map(t => ({ id: t.id, name: t.name || '', mode: t.mode || 0, names: (t.tilesetNames || []).filter(Boolean).length }));
   const anyMapFile = () => { const m = project.mapList().find(x => x.hasFile); return m ? project.mapFile(m.id) : null; };
@@ -111,7 +148,7 @@ module.exports = function (ctx) {
       'map/layouts': () => ({ layouts: Layouts.listLayouts() }),
     },
     post: {
-    // 图块、区域和高低层共用一次保存；摘要用于防止覆盖别处的修改。
+    // 地图画布上的所有改动共用一次保存，避免覆盖别处的修改。
     'map/tiles'(T, b) {
       const id = int(b.map, '地图编号不对');
       const mf = project.mapFile(id);
@@ -119,20 +156,44 @@ module.exports = function (ctx) {
       T.store.edit([mf], docs => {
         const m = docs[mf];
         need(m, '地图 ' + id + ' 不存在');
-        const previous = terrainOf(m);
-        need(mapHash(m, previous) === String(b.hash || ''), '地图的图块、区域或高低差已在别处修改，刷新后再改');
+        const previousTerrain = terrainOf(m), previousPassage = passageOf(m);
+        need(mapHash(m, previousTerrain, previousPassage) === String(b.hash || ''), '地图画布已在别处修改，刷新后再改');
         try { Maps.checkData(b.data, m.width, m.height); } catch (e) { throw new UserError(e.message); }
-        let terrain = previous;
+        let terrain = previousTerrain, passage = previousPassage;
         if (b.terrain !== undefined) {
           need(Array.isArray(b.terrain) && b.terrain.length === m.width * m.height && b.terrain.every(Effects.validCell), '高低层的格数或取值不对');
           terrain = b.terrain.some(Boolean) ? b.terrain : [];
-          if (JSON.stringify(terrain) !== JSON.stringify(previous)) m.note = Effects.writeTerrain(m.note, m.width, terrain);
-          if (terrain.length) ensureEffects();
+          if (JSON.stringify(terrain) !== JSON.stringify(previousTerrain)) m.note = Effects.writeTerrain(m.note, m.width, terrain);
         }
+        if (b.passage !== undefined) {
+          need(Array.isArray(b.passage) && b.passage.length === m.width * m.height && b.passage.every(Effects.validPassage), '通行格的格数或取值不对');
+          passage = b.passage.some(Boolean) ? b.passage : [];
+          if (JSON.stringify(passage) !== JSON.stringify(previousPassage)) m.note = Effects.writePassage(m.note, m.width, passage);
+        }
+        if (b.lights !== undefined) {
+          need(Array.isArray(b.lights) && b.lights.every(light => Effects.validLight(light, m.width, m.height)), '光源位置或设置不对');
+          const lights = b.lights.map(Effects.normalizeLight);
+          need(new Set(lights.map(Effects.lightKey)).size === lights.length, '同一格或主角只能放一个光源');
+          if (JSON.stringify(lights) !== JSON.stringify(lightsOf(m))) writeLights(m, lights);
+        }
+        if (terrain.length || passage.length || lightsOf(m).length) ensureEffects();
         m.data = b.data;
-        hash = mapHash(m, terrain);
+        hash = mapHash(m, terrain, passage);
       });
       return { hash };
+    },
+    'map/layers'(T, b) {
+      const id = int(b.map, '地图编号不对');
+      need(Array.isArray(b.layerNames) && b.layerNames.length === Effects.LAYER_COUNT &&
+        b.layerNames.every(v => v == null || typeof v === 'string'), '图层名称格式不对');
+      const mf = project.mapFile(id);
+      let layerNames = [];
+      T.store.edit([mf], docs => {
+        const m = docs[mf];
+        need(m, '地图 ' + id + ' 不存在');
+        layerNames = writeLayerNames(m, b.layerNames);
+      });
+      return { layerNames };
     },
     'map/weather'(T, b) {
       const id = int(b.map, '地图编号不对');
@@ -142,22 +203,38 @@ module.exports = function (ctx) {
       need(Number.isInteger(w.frames) && w.frames >= 0 && w.frames <= 600, '过渡时间要在 0~10 秒之间');
       const weather = w.type === 'inherit' ? Effects.readWeather('') : { type: w.type, power: w.power, frames: w.frames };
       const mf = project.mapFile(id);
+      let lightRadius, lightMode;
       T.store.edit([mf], docs => {
         const m = docs[mf];
         need(m, '地图 ' + id + ' 不存在');
         const previous = Effects.readWeather(m.note);
         const unchanged = sameWeather(previous, weather);
         need(unchanged || sameWeather(previous, b.previous), '这张地图的天气已在别处修改，刷新后再改');
+        // 旧编辑器仍可保存旧格式的随身照明。已编辑过的光源在地图画布里修改。
+        if (b.lightRadius != null || b.lightMode != null) {
+          need(!Array.isArray(m.rpgStudioLights), '请刷新页面，在地图的「光源」中调整照明');
+        }
+        const previousRadius = m.rpgStudioLightRadius || 0, previousMode = lightModeOf(m);
         if (b.lightRadius != null) {
           need(Number.isInteger(b.lightRadius) && b.lightRadius >= 0 && b.lightRadius <= 16, '照明半径为 0～16 格');
-          need((m.rpgStudioLightRadius || 0) === b.previousRadius || (m.rpgStudioLightRadius || 0) === b.lightRadius, '地图照明已修改，请刷新');
-          if (b.lightRadius) m.rpgStudioLightRadius = b.lightRadius;
-          else delete m.rpgStudioLightRadius;
+          need(previousRadius === b.previousRadius || previousRadius === b.lightRadius, '地图照明已修改，请刷新');
         }
-        if (weather.type !== 'inherit' || b.lightRadius) ensureEffects();
+        if (b.lightMode != null) {
+          need(Effects.LIGHT_MODES.includes(b.lightMode), '照明方式不对');
+          need(previousMode === b.previousLightMode || previousMode === b.lightMode, '地图照明已修改，请刷新');
+        }
+        lightRadius = b.lightRadius ?? previousRadius;
+        lightMode = b.lightMode ?? previousMode;
+        if (b.lightRadius != null || b.lightMode != null) {
+          if (lightRadius) m.rpgStudioLightRadius = lightRadius;
+          else delete m.rpgStudioLightRadius;
+          if (lightMode === 'flashlight') m.rpgStudioLightMode = lightMode;
+          else delete m.rpgStudioLightMode;
+        }
+        if (weather.type !== 'inherit' || lightRadius) ensureEffects();
         if (!unchanged) m.note = Effects.writeWeather(m.note, weather);
       });
-      return { weather };
+      return { weather, lightRadius, lightMode };
     },
     'map/resize'(T, b) {
       const id = int(b.map, '地图编号不对');
@@ -166,8 +243,8 @@ module.exports = function (ctx) {
       const { left, right, top, bottom } = b.edges || {};
       need([left, right, top, bottom].every(n => Number.isInteger(n) && Math.abs(n) <= Maps.MAX_SIZE), '每边调整量要填整数');
       const width = map.width + left + right, height = map.height + top + bottom;
-      const validHash = m => mapHash(m, terrainOf(m)) === String(b.hash || '');
-      need(validHash(map), '地图尺寸、图块或高低差已在别处修改，刷新后再调整');
+      const validHash = m => mapHash(m) === String(b.hash || '');
+      need(validHash(map), '地图的尺寸或格子已在别处修改，刷新后再调整');
       need(Maps.sizeOk(width, height), `调整后宽度和高度都要在 1～${Maps.MAX_SIZE} 格之间`);
       if (![left, right, top, bottom].some(Boolean)) return { width, height };
       const moves = resizePoints(T, id, map, { width, height, dx: left, dy: top });
@@ -182,12 +259,7 @@ module.exports = function (ctx) {
           pos[move.xKey] = move.nx;
           pos[move.yKey] = move.ny;
         }
-        const terrain = terrainOf(current);
-        if (terrain.length) current.note = Effects.writeTerrain(current.note, width,
-          Maps.resizeData(terrain, current.width, current.height, width, height, left, top, 1));
-        current.data = Maps.resizeData(current.data || [], current.width, current.height, width, height, left, top);
-        current.width = width;
-        current.height = height;
+        resizeMapLayers(current, width, height, left, top);
       });
       const system = project.sys();
       return { width, height, start: { map: Number(system.startMapId) || 0, x: Number(system.startX) || 0, y: Number(system.startY) || 0 } };
@@ -281,10 +353,7 @@ module.exports = function (ctx) {
             if (hasGames) docs['System.json'].rpgStudioGames = Games.resizedGames(docs['System.json'], id, { width: w2, height: h2, dx: 0, dy: 0 });
             const out = (m.events || []).filter(e => e && (e.x >= w2 || e.y >= h2));
             need(!out.length, '改小以后这些事件会在地图外面，先把它们挪进来：' + out.slice(0, 6).map(e => `事件 ${e.id}「${e.name}」(${e.x}, ${e.y})`).join('、'));
-            const terrain = Effects.readTerrain(m.note, m.width, m.height, w2, h2);
-            if (terrain.length) m.note = Effects.writeTerrain(m.note, w2, terrain);
-            m.data = Maps.resizeData(m.data || [], m.width, m.height, w2, h2);
-            m.width = w2; m.height = h2;
+            resizeMapLayers(m, w2, h2);
           }
         }
       });

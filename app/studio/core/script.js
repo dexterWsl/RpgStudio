@@ -1,4 +1,5 @@
 'use strict';
+const { BGM_LINE, parseBgm, splitVoice, voiceCommand } = require('./audio-cues.js');
 // 编辑框里的「剧情脚本」写法 ↔ 指令（通用版：名字从工程里查，图片规则和对话框样式由调用方给）
 //
 //   名字：台词              一个对话框（不写名字 = 旁白）
@@ -45,6 +46,7 @@
 //                           例：#插件 VisuMZ_2_VNPictureBusts Basic_ExitBusts（["50"]，-200）
 const { newPicState } = require('./merge.js');
 const stage = require('./stage.js');
+const { LIGHT_MAX_RADIUS, validLightRange, readLayerNames } = require('./map-effects.js');
 const { isSettlement, settlementBody, settlementId, settlementRef } = require('./settlements.js');
 const { createGameplayCommands } = require('./gameplay-commands.js');
 const { shopStart, shopEnd, readBlock } = require('./shop.js');
@@ -272,18 +274,73 @@ function createScript(project, opts = {}) {
     return [12, parts.length === 1 ? parts[0] : parts.map(p => '(' + p + ')').join(' || ')];
   }
 
-  function parseScript(text, { settlement = false, allowMissingTargets = false } = {}) {
+  function resolveTileLayer(raw, mapId = 0) {
+    const q = String(raw || '').replace(/[０-９]/g, d => String(d.charCodeAt(0) - 0xFF10)).trim();
+    const num = /^(?:第\s*)?([1-4])(?:\s*层)?(?:\s*[·:：\-]\s*.+)?$/.exec(q);
+    if (num) return Number(num[1]);
+    const want = q.toLowerCase();
+    const layersIn = m => {
+      const names = readLayerNames(m);
+      const exact = [], part = [];
+      names.forEach((n, idx) => {
+        if (!n) return;
+        const low = n.toLowerCase();
+        if (low === want) exact.push(idx + 1);
+        else if (low.includes(want)) part.push(idx + 1);
+      });
+      return { exact, part };
+    };
+    if (mapId > 0) {
+      const cur = P.map(mapId);
+      if (cur) {
+        const hit = layersIn(cur);
+        if (hit.exact.length === 1) return hit.exact[0];
+        if (hit.exact.length > 1) throw new Error(`当前地图有多个叫「${q}」的图层，请直接写图层号 1～4`);
+        if (hit.part.length === 1) return hit.part[0];
+        if (hit.part.length > 1) throw new Error(`当前地图有多个包含「${q}」的图层，请写全名或直接写 1～4`);
+      }
+    }
+    const exactSet = new Set(), partSet = new Set();
+    for (const info of P.mapList()) {
+      if (!info.hasFile) continue;
+      let m; try { m = P.map(info.id); } catch { continue; }
+      const hit = layersIn(m);
+      hit.exact.forEach(n => exactSet.add(n));
+      hit.part.forEach(n => partSet.add(n));
+    }
+    if (exactSet.size === 1) return [...exactSet][0];
+    if (exactSet.size > 1) throw new Error(`图层名「${q}」在不同地图对应不同层，请直接写图层号 1～4（例如：#图层 3 显示）`);
+    if (partSet.size === 1) return [...partSet][0];
+    if (partSet.size > 1) throw new Error(`包含「${q}」的图层不止一个，请写完整图层名或直接写 1～4`);
+    throw new Error(`找不到叫「${q}」的地图图层（可写 1～4，或先在地图右侧「图层」面板点「改名」备注）`);
+  }
+
+  function parseScript(text, { settlement = false, allowMissingTargets = false, mapId = 0 } = {}) {
     const items = [];
     const addMore = (list, line) => {
       const m = /^[＋+](.*)$/.exec(line), last = list[list.length - 1];
       if (!m || !last || last.type !== 'say') return false;
-      (last.more = last.more || []).push(m[1].trim());
+      const { text, voice } = splitVoice(m[1].trim());
+      if (voice && last.voice) throw new Error('一个对话框只绑定一段配音');
+      if (voice) last.voice = voice;
+      (last.more = last.more || []).push(text);
       return true;
     };
     let choice = null, shop = null;
     const stack = [];                                   // 还没收尾的 #如果
     const target = () => (stack.length ? stack[stack.length - 1].branch : items);
     const parseOne = line => {
+      if (BGM_LINE.test(line)) return parseBgm(line);
+      const light = /^[#＃]\s*光源\s+(?:(主角)|(\d+)\s+(\d+))\s+(开|关)$/.exec(line);
+      if (light) return { type: 'mapLight', target: light[1] ? 'player' : Number(light[2]) + ',' + Number(light[3]), on: light[4] === '开' };
+      const range = /^[#＃]\s*光源范围\s+(?:(主角)|(\d+)\s+(\d+))\s+(\d+(?:\.\d+)?)\s+(\d+)$/.exec(line);
+      if (range) {
+        const radius = Number(range[4]), angle = Number(range[5]);
+        if (!validLightRange(radius, angle)) throw new Error(`光源距离按半格填写，范围为 0.5～${LIGHT_MAX_RADIUS} 格，张角为 1～360 度的整数`);
+        return { type: 'mapLightRange', target: range[1] ? 'player' : Number(range[2]) + ',' + Number(range[3]), radius, angle };
+      }
+      const visible = /^[#＃]\s*图层\s+(.+?)\s+(显示|隐藏)$/.exec(line);
+      if (visible) return { type: 'mapTileLayer', layer: resolveTileLayer(visible[1], mapId), show: visible[2] === '显示' };
       const outcome = !settlement && /^#游戏\s+(.+?)\s+(通关|不通关)\s+(#.+)$/.exec(line);
       if (outcome) {
         const [, game, result, action] = outcome;
@@ -398,11 +455,13 @@ function createScript(project, opts = {}) {
       if (we) { const t = WEATHERS[we[1]]; return { type: 'weather', weather: t, power: we[2] == null ? (t === 'none' ? 0 : 5) : Number(we[2]), sec: we[3] == null ? 1 : Number(we[3]), wait: !!we[4] }; }
       const fs_ = /^[#＃]\s*闪光(?:[\s:：]+(白|红))?(?:\s+(\d+(?:\.\d+)?)\s*秒?)?$/.exec(line);
       if (fs_) return { type: 'flash', color: fs_[1] || '白', sec: fs_[2] != null ? Number(fs_[2]) : 0.5 };
-      const narr = /^[：:](.*)$/.exec(line);
-      if (narr) return { type: 'say', speaker: '', text: narr[1].trim() };
-      const m = /^([^：:]{1,12})[：:]\s*(.*)$/.exec(line);
-      if (nameBox && m && m[2]) return { type: 'say', speaker: m[1].trim(), text: m[2].trim() };
-      return { type: 'say', speaker: '', text: line };
+      const { text, voice } = splitVoice(line);
+      const recording = voice ? { voice } : {};
+      const narr = /^[：:](.*)$/.exec(text);
+      if (narr) return { type: 'say', speaker: '', text: narr[1].trim(), ...recording };
+      const m = /^([^：:]{1,12})[：:]\s*(.*)$/.exec(text);
+      if (nameBox && m && m[2]) return { type: 'say', speaker: m[1].trim(), text: m[2].trim(), ...recording };
+      return { type: 'say', speaker: '', text, ...recording };
     };
     for (const [i, raw] of String(text || '').split(/\r?\n/).entries()) {
       const line = raw.trim();
@@ -530,6 +589,7 @@ function createScript(project, opts = {}) {
       if (it.type === 'say') {
         const speaker = nameBox ? it.speaker : '';
         const first = nameBox || !it.speaker ? it.text : it.speaker + '：' + it.text;
+        if (it.voice) out.push(voiceCommand(it.voice));
         out.push(msgHead(speaker));
         out.push({ code: 401, indent: 0, parameters: [first] });
         for (const t of it.more || []) out.push({ code: 401, indent: 0, parameters: [t] });
@@ -586,6 +646,10 @@ function createScript(project, opts = {}) {
       case 'bgm': return [it.stop ? { code: 242, indent: 0, parameters: [Math.max(0, Math.round(it.sec))] } : { code: 241, indent: 0, parameters: [se(it.name, it.volume)] }];
       case 'bgs': return [it.stop ? { code: 246, indent: 0, parameters: [Math.max(0, Math.round(it.sec))] } : { code: 245, indent: 0, parameters: [se(it.name, it.volume)] }];
       case 'se': return [{ code: 250, indent: 0, parameters: [se(it.name, it.volume)] }];
+      case 'sceneBgm': return stage.commands('bgm', { name: it.name, ending: it.ending }, nameBox);
+      case 'mapLight': return stageCommands('light', { target: it.target, on: it.on });
+      case 'mapLightRange': return stageCommands('lightRange', { target: it.target, radius: it.radius, angle: it.angle });
+      case 'mapTileLayer': return stageCommands('tileLayer', { layer: it.layer, show: it.show });
       case 'tint': return [{ code: 223, indent: 0, parameters: [TINTS[it.tone].slice(), Math.max(1, Math.round(it.sec * 60)), true] }];
       case 'shake': return [{ code: 225, indent: 0, parameters: [it.power, 5, 30, true] }];
       case 'balloon': return [{ code: 213, indent: 0, parameters: [it.target, it.balloon, true] }];
@@ -660,6 +724,13 @@ function createScript(project, opts = {}) {
     const a = pc.args;
     const str = k => String(a[k] == null ? '' : a[k]);
     switch (pc.cmd) {
+      case 'bgm': return '@音效 ' + str('name') + (str('ending') === 'true' ? ' 结束' : '');
+      case 'light': case 'lightRange': {
+        const target = a.target === 'player' ? '主角' : str('target').replace(',', ' ');
+        return pc.cmd === 'light' ? '#光源 ' + target + (str('on') === 'true' ? ' 开' : ' 关')
+          : '#光源范围 ' + target + ' ' + str('radius') + ' ' + str('angle');
+      }
+      case 'tileLayer': return '#图层 ' + str('layer') + (str('show') === 'true' ? ' 显示' : ' 隐藏');
       case 'float': {
         const who = str('who'), text = str('text');
         if (!text || /[\r\n]/.test(text)) return '';

@@ -2,6 +2,7 @@
 // 地图本身的编辑（通用）：图块数据、新建 / 改属性 / 改大小 / 删除地图
 //   data：width × height × 6 层（0~3 图块、4 阴影、5 区域），下标 = (层 × 高 + y) × 宽 + x
 const crypto = require('crypto');
+const { PASSAGE, passageAt } = require('./map-effects.js');
 
 const MAX_TILE = 8192;
 const MAX_SIZE = 256;
@@ -45,10 +46,12 @@ function newMap({ width, height, tilesetId, displayName }) {
   };
 }
 
-// 这一格人能不能站（照引擎的算法：从上往下看四层图块，☆ 跳过，第一个有设置的说了算）
+// 这一格人能不能站。没有手绘标记时，按原生图块规则判断。
 function passable(m, flags, x, y) {
   const W = m.width, H = m.height;
   if (x < 0 || y < 0 || x >= W || y >= H) return false;
+  const passage = passageAt(m, x, y);
+  if (passage !== PASSAGE.DEFAULT) return passage === PASSAGE.OPEN;
   if (!flags) return true;
   for (let z = 3; z >= 0; z--) {
     const t = (m.data || [])[(z * H + y) * W + x] || 0;

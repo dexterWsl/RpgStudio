@@ -11,7 +11,8 @@ async function viewTilesets(main, sub) {
   const { tilesets } = await api('tilesets');
   if (sub) return editTileset(main, Number(sub), tilesets);
   main.innerHTML = `<div class="page">
-    <div class="titlebar"><h1>图块集</h1><span class="dim">地图用哪几张图块图、每一格能不能走。自己画的或者导入的图块，在这里设好通行再画地图</span></div>
+    <div class="titlebar"><h1>图块集</h1><span class="sp"></span><a class="small" href="#/tools/tileset">制作图块集</a></div>
+    ${tilesetMakerHelp()}
     <div class="card rows">${tilesets.map(t => `<a class="rowlink" href="#/tilesets/${t.id}"><span><b class="num">${t.id}</b> ${esc(t.name || '（未命名）')}</span><span class="r">${t.names} 张图</span></a>`).join('') || '<div class="empty" style="border:0">还没有图块集</div>'}</div>
     <div class="edbar"><button class="primary" id="tsNew">＋ 新建图块集</button></div>
   </div>`;
@@ -29,7 +30,9 @@ async function editTileset(main, id, list) {
   const imgOpts = sel => `<option value="">（不用）</option>` + v.images.map(n => `<option ${n === sel ? 'selected' : ''}>${esc(n)}</option>`).join('');
   main.innerHTML = `<div class="page">
     <div class="titlebar"><h1>图块集 ${id}</h1><a class="tag" href="#/tilesets">全部图块集</a>
-      <span class="dim">${v.usedBy.length ? '用在 ' + v.usedBy.slice(0, 4).map(m => esc(m.name)).join('、') + (v.usedBy.length > 4 ? ` 等 ${v.usedBy.length} 张地图` : '') : '还没有地图用它'}</span></div>
+      <span class="dim">${v.usedBy.length ? '用在 ' + v.usedBy.slice(0, 4).map(m => esc(m.name)).join('、') + (v.usedBy.length > 4 ? ` 等 ${v.usedBy.length} 张地图` : '') : '还没有地图用它'}</span>
+      <span class="sp"></span><a class="small" href="#/tools/tileset">制作图块集</a></div>
+    ${tilesetMakerHelp()}
     <div class="card"><div class="fgrid">
       <label for="tsName">名字</label><input id="tsName" maxlength="40" value="${esc(v.name)}">
       <label for="tsKind">类型</label><select id="tsKind"><option value="0" ${v.mode === 0 ? 'selected' : ''}>世界（大地图）</option><option value="1" ${v.mode === 1 ? 'selected' : ''}>区域（城镇、室内、迷宫）</option><option value="2" ${v.mode === 2 ? 'selected' : ''}>VX 兼容</option></select>

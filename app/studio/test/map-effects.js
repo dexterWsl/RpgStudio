@@ -9,6 +9,7 @@ const { createStudio } = require('../handler.js');
 const { blankData } = require('../core/blank.js');
 const { listZip, extractEntry } = require('../core/zip.js');
 const Effects = require('../core/map-effects.js');
+const Maps = require('../core/maps.js');
 
 async function test() {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-map-effects-'));
@@ -17,6 +18,12 @@ async function test() {
   const files = blankData({ title: '地图效果回归测试', fonts: {} });
   files['Map001.json'].note = note;
   files['Map001.json'].data[5 * 17 * 13] = 63;
+  const tileset = files['Tilesets.json'][1];
+  tileset.tilesetNames[1] = '测试地形';
+  tileset.tilesetNames[5] = '测试图块';
+  tileset.flags[2] = 0x80;
+  tileset.flags[3] = 0x100;
+  tileset.flags[2816 + 7] = 0x200;
   fs.mkdirSync(path.join(game, 'data'), { recursive: true });
   fs.mkdirSync(path.join(game, 'js'), { recursive: true });
   for (const [name, data] of Object.entries(files)) fs.writeFileSync(path.join(game, 'data', name), JSON.stringify(data), 'utf8');
@@ -39,8 +46,27 @@ async function test() {
       return data;
     }
     key = (await api('project')).projectKey;
+    const rules = await api('map/tile-rules?map=1&ids=2,3,2823');
+    const edit = { map: 1, ids: [2, 3, 2823], tileset: rules.tileset, hash: rules.hash, mask: 15, bits: 15, rule: { blockLight: true } };
+    const updatedTiles = await api('map/tile-rules', edit);
+    assert.equal(updatedTiles.flags[2], 0x8f);
+    assert.equal(updatedTiles.flags[3], 0x10f);
+    assert.equal(updatedTiles.flags[2816 + 7], 0x20f);
+    assert(updatedTiles.flags.slice(2816, 2816 + 48).every(flag => (flag & 15) === 15));
+    await api('map/tile-rules', edit, 400);
+    assert.deepEqual(updatedTiles.rules[2816], { blockLight: true });
+    const wallMap = { width: 4, height: 2, data: new Array(4 * 2 * 6).fill(0) };
+    wallMap.data[4 * 2 * 2 + 1] = 2823;
+    const blockedBy = Effects.makeLightBlockers(wallMap, updatedTiles.rules, 0);
+    assert(Effects.lightReachesTile(blockedBy, .5, .5, 1, 0));
+    assert(!Effects.lightReachesTile(blockedBy, .5, .5, 2, 0));
+    assert.equal(Effects.makeLightBlockers(wallMap, updatedTiles.rules, 1 << 2), null);
+
     const old = await api('maptiles?id=1');
     assert.deepEqual(old.terrain, []);
+    assert.deepEqual(old.passage, []);
+    assert.deepEqual(old.lights, []);
+    assert.equal(old.hash, Maps.hashData([old.width, old.height, old.data, old.terrain]));
     assert.equal((await api('map?id=1')).props.note, note);
     const terrain = new Array(old.width * old.height).fill(0);
     terrain[0] = Effects.cell(0, 6);
@@ -51,11 +77,29 @@ async function test() {
     assert(!Effects.edgePassable(terrain[0], terrain[1], 2));
     assert(!Effects.edgePassable(terrain[1], terrain[old.width + 1], 2));
     const save = { map: 1, data: old.data, terrain, hash: old.hash };
-    const { hash } = await api('map/tiles', save);
+    const terrainSaved = await api('map/tiles', save);
     await api('map/tiles', save, 400);
-    await api('map/tiles', { ...save, hash, terrain: [0] }, 400);
-    await api('map/tiles', { ...save, hash, terrain: [45, ...terrain.slice(1)] }, 400);
-    assert.deepEqual((await api('maptiles?id=1')).data, old.data);
+    await api('map/tiles', { ...save, hash: terrainSaved.hash, terrain: [0] }, 400);
+    await api('map/tiles', { ...save, hash: terrainSaved.hash, terrain: [45, ...terrain.slice(1)] }, 400);
+
+    const { OPEN, BLOCKED } = Effects.PASSAGE;
+    const passage = new Array(old.width * old.height).fill(0);
+    passage[0] = OPEN;
+    passage[old.width + 1] = BLOCKED;
+    passage[old.width + 4] = OPEN;
+    const draft = { map: 1, data: old.data, passage, hash: terrainSaved.hash };
+    await api('map/tiles', { ...draft, passage: [OPEN] }, 400);
+    await api('map/tiles', { ...draft, passage: [3, ...passage.slice(1)] }, 400);
+    const { hash } = await api('map/tiles', draft);
+    assert.notEqual(hash, terrainSaved.hash);
+    await api('map/tiles', { ...save, hash: terrainSaved.hash }, 400);
+    const saved = await api('maptiles?id=1');
+    assert.deepEqual(saved.data, old.data);
+    assert.deepEqual(saved.terrain, terrain);
+    assert.deepEqual(saved.passage, passage);
+    assert(Maps.passable(studio.project.map(1), [0x10], 0, 0));
+    assert(!Maps.passable(studio.project.map(1), [0], 1, 1));
+    assert(Maps.passable(studio.project.map(1), [0], 2, 0));
 
     const previous = Effects.readWeather(note), weather = { type: 'rain', power: 6, frames: 90 };
     await api('map/weather', { map: 1, previous, weather });
@@ -63,19 +107,44 @@ async function test() {
     assert.equal((await api('maptiles?id=1')).hash, hash);
     assert.equal((await api('map?id=1')).props.note, note);
     assert.deepEqual((await api('map?id=1')).weather, weather);
+    assert.equal((await api('map?id=1')).lightMode, 'circle');
+    const flashlight = { map: 1, previous: weather, weather, previousRadius: 0, lightRadius: 6, previousLightMode: 'circle', lightMode: 'flashlight' };
+    await api('map/weather', { ...flashlight, lightMode: 'invalid' }, 400);
+    await api('map/weather', flashlight);
+    assert.equal((await api('map?id=1')).lightMode, 'flashlight');
+    await api('map/weather', { ...flashlight, lightRadius: 6, lightMode: 'circle' }, 400);
+    const lit = await api('maptiles?id=1');
+    assert.deepEqual(lit.lights, [{ target: 'player', mode: 'flashlight', radius: 6, brightness: 100, enabled: true }]);
+    const wallLight = Effects.normalizeLight({ target: 'tile', x: 1, y: 1, mode: 'circle', radius: 3, direction: 6, brightness: 50, layer: 2 });
+    const lights = [{ ...lit.lights[0], radius: 19.5, angle: 110 }, wallLight];
+    const lightingSave = { map: 1, hash: lit.hash, data: lit.data, lights };
+    await api('map/tiles', { ...lightingSave, lights: [...lights, wallLight] }, 400);
+    await api('map/tiles', { ...lightingSave, lights: [wallLight, { ...wallLight, x: 2, brightness: 101 }] }, 400);
+    await api('map/tiles', { ...lightingSave, lights: [{ ...lights[0], angle: 361 }] }, 400);
+    await api('map/tiles', { ...lightingSave, lights: [{ ...lights[0], radius: 2.3 }] }, 400);
+    await api('map/tiles', lightingSave);
+    assert.deepEqual((await api('maptiles?id=1')).lights, lights);
+    assert.equal(studio.project.map(1).rpgStudioLightRadius, undefined);
     assert.equal(fs.readFileSync(plugins, 'utf8').split(Effects.PLUGIN).length, 2);
     assert(fs.existsSync(path.join(game, Effects.PLUGIN_FILE)));
 
     await api('map/update', { map: 1, width: 3, height: 2, note: '更新备注' });
     const resized = await api('maptiles?id=1');
     assert.deepEqual(resized.terrain, [terrain[0], terrain[1], 0, 0, terrain[old.width + 1], 0]);
+    assert.deepEqual(resized.passage, [OPEN, 0, 0, 0, BLOCKED, 0]);
     assert.equal(resized.data[5 * 3 * 2], 63);
     const copy = await api('map/create', { name: '地图副本', copyFrom: 1 });
-    assert.deepEqual((await api('maptiles?id=' + copy.id)).terrain, resized.terrain);
+    const copied = await api('maptiles?id=' + copy.id);
+    assert.deepEqual(copied.terrain, resized.terrain);
+    assert.deepEqual(copied.passage, resized.passage);
     assert.deepEqual((await api('map?id=' + copy.id)).weather, weather);
+    assert.deepEqual(copied.lights, lights);
     assert.equal((await api('map?id=' + copy.id)).props.note, '更新备注');
 
-    await api('map/tiles', { map: 1, hash: resized.hash, data: resized.data, terrain: new Array(6).fill(0) });
+    const clearedTerrain = await api('map/tiles', { map: 1, hash: resized.hash, data: resized.data, terrain: new Array(6).fill(0) });
+    assert.deepEqual((await api('maptiles?id=1')).passage, resized.passage);
+    await api('map/tiles', { map: 1, hash: clearedTerrain.hash, data: resized.data, passage: new Array(6).fill(0) });
+    assert.deepEqual((await api('maptiles?id=1')).passage, []);
     await api('map/weather', { map: 1, previous: weather, weather: Effects.readWeather('') });
     assert.equal(studio.project.map(1).note, '更新备注');
 
@@ -91,8 +160,18 @@ async function test() {
     const patchFile = path.join(temp, 'patch.json');
     await extractEntry(zipFile, exported.find(file => file.name === 'patch.json'), patchFile);
     const patch = JSON.parse(fs.readFileSync(patchFile, 'utf8'));
-    for (const file of ['data/Map001.json', 'data/Map002.json']) assert(patch.files.some(entry => entry.path === file), file);
-    console.log('地图高低差、天气、并发保存、地图缩放和复制、插件导出均通过');
+    for (const file of ['data/Map001.json', 'data/Map002.json', 'data/Tilesets.json']) assert(patch.files.some(entry => entry.path === file), file);
+    const copyFile = path.join(temp, 'Map002.json');
+    await extractEntry(zipFile, exported.find(file => file.name === 'data/Map002.json'), copyFile);
+    const exportedMap = JSON.parse(fs.readFileSync(copyFile, 'utf8'));
+    assert.deepEqual(Effects.readPassage(exportedMap.note, exportedMap.width, exportedMap.height), resized.passage);
+    assert.deepEqual(Effects.readLights(exportedMap), lights);
+    const tilesFile = path.join(temp, 'Tilesets.json');
+    await extractEntry(zipFile, exported.find(file => file.name === 'data/Tilesets.json'), tilesFile);
+    const exportedTiles = JSON.parse(fs.readFileSync(tilesFile, 'utf8'))[1];
+    assert.equal(exportedTiles.flags[2], 0x8f);
+    assert.deepEqual(exportedTiles.rpgStudioTileRules[2816], { blockLight: true });
+    console.log('地图通行、光源、批量图块规则与挡光、天气、地图缩放和复制、插件导出均通过');
   } finally {
     server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));

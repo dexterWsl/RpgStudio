@@ -95,7 +95,32 @@ async function sceneDialog(opts = {}, st = null) {
         }, 350);
       };
       if (ta) { ta.addEventListener('input', refresh); if (ta.value.trim()) refresh(); }
-      if ($('#scPlay', d)) $('#scPlay', d).onclick = () => { if (!ta.value.trim()) { err('先写几句台词'); ta.focus(); return; } playText(ta.value, null, ($('#scName', d).value || '').trim() || '新场景'); };
+      if ($('#scPlay', d)) $('#scPlay', d).onclick = () => {
+        if (!ta.value.trim()) { err('先写几句台词'); ta.focus(); return; }
+        playText(ta.value, null, ($('#scName', d).value || '').trim() || '新场景', {
+          onEdit: s => {
+            const first = String(s?.lines?.[0] || '').trim();
+            const lines = ta.value.split('\n');
+            let idx = first ? lines.findIndex(l => l.includes(first)) : -1;
+            if (idx < 0 && s?.dlgIndex != null) {
+              let seen = 0;
+              idx = lines.findIndex(l => {
+                const t = l.trim();
+                if (!t || /^[#＃■＋+@＠]/.test(t) && !/^[#＃]\s*字幕/.test(t)) return false;
+                return seen++ === s.dlgIndex;
+              });
+            }
+            if (idx >= 0) {
+              const start = lines.slice(0, idx).join('\n').length + (idx ? 1 : 0);
+              const end = start + lines[idx].length;
+              ta.focus();
+              ta.setSelectionRange(start, end);
+              const lh = parseFloat(getComputedStyle(ta).lineHeight) || 22;
+              ta.scrollTo({ top: Math.max(0, idx * lh - ta.clientHeight / 2), behavior: 'smooth' });
+            } else ta.focus();
+          },
+        });
+      };
       if ($('#scPlayExisting', d)) $('#scPlayExisting', d).onclick = () => playAt({ type: 'ce', ce: opts.sceneId }, opts.sceneName);
       const insert = s => {
         const a = ta.selectionStart, b = ta.selectionEnd, v = ta.value;

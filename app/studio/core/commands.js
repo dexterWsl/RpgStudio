@@ -1,4 +1,5 @@
 'use strict';
+const { voiceBefore } = require('./audio-cues.js');
 // 事件指令 → 人话（通用：MV / MZ 的标准指令；插件指令只显示插件名和命令名）
 //   describe(c)          一条指令一句话
 //   condText(params)     「条件分支」的条件
@@ -37,6 +38,7 @@ const choicecond = require('./choicecond.js');
 const { immunitySteps } = require('./encounter-commands.js');
 const { readShop } = require('./shop.js');
 const stage = require('./stage.js');
+const { readLayerNames } = require('./map-effects.js');
 const { isSettlement } = require('./settlements.js');
 const { questsOf, QUEST_STATES, readQuestInstruction } = require('./quests.js');
 const layered = require('./layered-portrait.js');
@@ -53,6 +55,12 @@ function createDescriber(project, opts = {}) {
     return g && p[0]===1 && p[2]===0 && p[3]===1 && p[4]===0 ? '游戏 '+g.name+' 通关' : '';
   }
   const isClearAll = opts.isClearAll || (() => false);
+  let describeMapId = 0;
+  function describeInMap(c, mapId = 0) {
+    const prev = describeMapId;
+    describeMapId = Number(mapId) || 0;
+    try { return describe(c); } finally { describeMapId = prev; }
+  }
   const short = (s, n = 60) => { s = String(s == null ? '' : s).replace(/\s+/g, ' '); return s.length > n ? s.slice(0, n) + '…' : s; };
   const L = (kind, id) => P.label(kind, id);
   function questCondition(p, display) {
@@ -314,6 +322,15 @@ function createDescriber(project, opts = {}) {
       case 'float': return `飘字（${s('who') || '主角'}）：${short(s('text'), 40)}`;
       case 'speech': return `文字气泡（${s('who') || '本事件'}）：${short(s('text'), 40)}`;
       case 'act': return `动作：${s('who')} ${s('steps')}${s('wait') === 'false' ? '（不等）' : ''}`;
+      case 'bgm': return s('ending') === 'true' ? '结束场景音乐「' + s('name') + '」' : '播放场景音乐「' + s('name') + '」';
+      case 'light': return (s('on') === 'true' ? '点亮' : '关闭') + (a.target === 'player' ? '主角光源' : '地图光源（' + s('target') + '）');
+      case 'lightRange': return '调整' + (a.target === 'player' ? '主角光源' : '地图光源（' + s('target') + '）') +
+        '，距离 ' + s('radius') + ' 格，张角 ' + s('angle') + '°';
+      case 'tileLayer': {
+        const layerNum = Number(s('layer'));
+        const note = describeMapId > 0 && layerNum >= 1 && layerNum <= 4 ? readLayerNames(P.map(describeMapId))[layerNum - 1] : '';
+        return (s('show') === 'true' ? '显示' : '隐藏') + '地图第 ' + s('layer') + ' 层' + (note ? `「${note}」` : '');
+      }
       case 'as': return ['主角', '玩家', ''].includes(s('who')) ? '换回主角的样子' : `扮演 ${s('who')}${s('sheet') ? `（行走图 ${s('sheet')} ${Number(a.index) || 0}）` : ''}：主角的小人换成${s('who')}，场景播完换回`;
       case 'transfer': return `传送${s('who') ? `（换成${s('who')}演）` : ''}到 ${L('map', Number(a.map))} (${Number(a.x)}, ${Number(a.y)})${DIRS[a.dir] && Number(a.dir) ? '，朝' + DIRS[a.dir] : ''}${s('steps') ? '，到了以后 ' + s('steps') : ''}`;
     }
@@ -361,12 +378,15 @@ function createDescriber(project, opts = {}) {
   }
 
   // 阅读视图：一行一个「动作」。对话框 + 它的几行台词合并；脚本/注释/插件的续行合并
-  function outline(list) {
+  function outline(list, o = {}) {
+    const mapId = Number(o.mapId) || 0;
+    const desc = c => describeInMap(c, mapId);
     const rows = [];
     list = list || [];
     for (let i = 0; i < list.length; i++) {
       const c = list[i];
       if (!c) continue;
+      if (c.code === 108 && voiceBefore(list, i + 1)) continue;
       const p = c.parameters || [];
       const row = { i, end: i, code: c.code, indent: c.indent || 0, cat: category(c.code) };
       if (c.code === 111) row.condSrc = condSrc(p);
@@ -379,6 +399,8 @@ function createDescriber(project, opts = {}) {
         const shown = codes.render(lines, { gain: codes.gainBefore(list, i) });
         const raw = lines.map(P.expandN);
         Object.assign(row, { kind: 'say', speaker: codes.word(p[4] || ''), face: p[0] ? { name: p[0], index: p[1] } : null, style: `${BG[p[2]] || ''}·${POS[p[3]] || ''}`, lines: shown.map(l => l.text), end: j - 1 });
+        const voice = voiceBefore(list, i);
+        if (voice) row.voice = voice;
         if (shown.some(l => l.align !== 'left')) row.align = shown.map(l => l.align);
         if (shown.map(l => l.text).join('\n') !== raw.join('\n')) row.raw = raw;
         rows.push(row); i = j - 1; continue;
@@ -386,7 +408,7 @@ function createDescriber(project, opts = {}) {
       if (CONT_OF[c.code] && rows.length && rows[rows.length - 1].code === CONT_OF[c.code]) {
         const prev = rows[rows.length - 1];
         prev.end = i;
-        (prev.more = prev.more || []).push(c.code === 505 ? '' : describe(c).trim());
+        (prev.more = prev.more || []).push(c.code === 505 ? '' : desc(c).trim());
         continue;
       }
       if (c.code === 105) {
@@ -400,10 +422,10 @@ function createDescriber(project, opts = {}) {
         let j = i + 1;
         while (j < list.length && list[j] && list[j].code === 505) j++;
         const steps = ((p[1] || {}).list || []).filter(s => s && s.code).length;
-        Object.assign(row, { text: describe(c) + `（${steps} 步${(p[1] || {}).wait ? '，等待完成' : ''}）`, end: j - 1 });
+        Object.assign(row, { text: desc(c) + `（${steps} 步${(p[1] || {}).wait ? '，等待完成' : ''}）`, end: j - 1 });
         rows.push(row); i = j - 1; continue;
       }
-      row.text = describe(c);
+      row.text = desc(c);
       if (c.code === 402) {
         const cc = choicecond.split(p[1] ?? '');
         row.label = cc.text;
@@ -425,7 +447,7 @@ function createDescriber(project, opts = {}) {
     return rows.filter(r => !(r.code === 0 && !r.text));
   }
 
-  return { describe, condText, condSrc, parseCondScript, operand, pageConditions, outline, category, refsOf, codes };
+  return { describe, describeInMap, condText, condSrc, parseCondScript, operand, pageConditions, outline, category, refsOf, codes };
 }
 
 module.exports = { createDescriber, category, TRIGGERS, PRIORITIES, CE_TRIGGERS, VAR_OPS, CMP };

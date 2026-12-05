@@ -1,6 +1,6 @@
 'use strict';
 // 插入用的选择器（编辑框、新建场景、剧情进度里的「插入 …」按钮）：
-//   选图（mountPicturePicker / pickDialog）、在地图上点格子（mountMapPicker）、
+//   选图（mountPicturePicker / pickPictureDialog）、在地图上点格子（mountMapPicker）、
 //   传送到哪里（transferDialog → transferLine）、场景里换谁来演（asDialog）、谁（whoDialog）
 // 通用的弹窗（openDialog / chooseDialog / promptDialog）、lookup 在 base.js
 function pictureFolders(names) {
@@ -42,8 +42,75 @@ function weatherDialog(initial) {
   });
 }
 
-// 新建场景和改台词共用一套选图，插入时保留图片的完整相对路径。
-function mountPicturePicker(box, names, onPick) {
+async function lightControlDialog(mapId) {
+  const { lights = [], lightRanges = !mapId, layerNames = [] } = mapId ? await api('map?id=' + mapId) : {};
+  const placed = lights.filter(light => light.target === 'tile');
+  const beams = placed.filter(light => light.mode === 'flashlight');
+  const effects = window.RpgStudioMapEffects;
+  const pair = (target, label, yes, no) =>
+    `<div class="inline"><button type="button" class="small" aria-label="${esc(yes + label)}" data-light-line="${esc(target)} ${yes}">${yes}</button>
+    <button type="button" class="small" aria-label="${esc(no + label)}" data-light-line="${esc(target)} ${no}">${no}</button></div>`;
+  return openDialog(`<header><h3>光源与图层</h3></header><div class="dbody">
+    <div class="fgrid">
+      <span>主角光源</span>${pair('#光源 主角', '主角光源', '开', '关')}
+      ${[1, 2, 3, 4].map(n => {
+        const label = effects.layerLabel ? effects.layerLabel(n, layerNames) : '第 ' + n + ' 层';
+        return `<span title="${esc(label)}">${esc(label)}</span>${pair('#图层 ' + n, label, '显示', '隐藏')}`;
+      }).join('')}
+      <label for="lightDialogTarget">地图光源</label><select id="lightDialogTarget">
+        ${placed.map(light => `<option value="${light.x} ${light.y}">（${light.x}, ${light.y}）</option>`).join('')}
+        <option value="">输入坐标</option></select>
+      <label for="lightDialogX" data-light-xy>X</label><input id="lightDialogX" data-light-xy type="number" min="0" step="1">
+      <label for="lightDialogY" data-light-xy>Y</label><input id="lightDialogY" data-light-xy type="number" min="0" step="1">
+      <span></span><div class="inline"><button type="button" class="small" data-light-cell="开">开</button><button type="button" class="small" data-light-cell="关">关</button></div>
+    </div>
+    ${lightRanges ? `<details class="light-range-controls"><summary>调整光束范围</summary>
+      <div class="fgrid">
+        <label for="lightRangeTarget">光源</label><select id="lightRangeTarget"><option value="主角">主角光源</option>
+          ${beams.map(light => `<option value="${light.x} ${light.y}">（${light.x}, ${light.y}）</option>`).join('')}
+        </select>
+        <label for="lightRangeRadius">照射距离（格）</label><input id="lightRangeRadius" type="number" min="0.5" max="${effects.LIGHT_MAX_RADIUS}" step="0.5">
+        <label for="lightRangeAngle">光束张角（°）</label><input id="lightRangeAngle" type="number" min="1" max="360" step="1">
+        <span></span><button type="button" class="small" data-light-range>插入范围设置</button>
+      </div>
+    </details>` : ''}
+  </div><footer><button type="button" data-x>取消</button></footer>`, (d, done) => {
+    $$('[data-light-line]', d).forEach(button => button.onclick = () => done(button.dataset.lightLine));
+    const target = $('#lightDialogTarget', d), x = $('#lightDialogX', d), y = $('#lightDialogY', d);
+    const sync = () => $$('[data-light-xy]', d).forEach(el => { el.hidden = !!target.value; });
+    target.onchange = sync;
+    sync();
+    $$('[data-light-cell]', d).forEach(button => button.onclick = () => {
+      const coordinate = target.value;
+      if (!coordinate && ![x, y].every(input => Number.isSafeInteger(input.valueAsNumber) && input.valueAsNumber >= 0)) {
+        toast('请输入光源所在格的 X 和 Y', true);
+        return;
+      }
+      done('#光源 ' + (coordinate || x.valueAsNumber + ' ' + y.valueAsNumber) + ' ' + button.dataset.lightCell);
+    });
+    const rangeTarget = $('#lightRangeTarget', d), radius = $('#lightRangeRadius', d), angle = $('#lightRangeAngle', d);
+    $('[data-x]', d).onclick = () => done(null);
+    if (!rangeTarget) return;
+    const syncRange = () => {
+      const selected = lights.find(light => light.target === 'player'
+        ? rangeTarget.value === '主角' : rangeTarget.value === light.x + ' ' + light.y);
+      radius.value = selected?.radius ?? 6;
+      angle.value = selected?.angle ?? effects.LIGHT_DEFAULT_ANGLE;
+    };
+    rangeTarget.onchange = syncRange;
+    syncRange();
+    $('[data-light-range]', d).onclick = () => {
+      if (!effects.validLightRange(radius.valueAsNumber, angle.valueAsNumber)) {
+        toast('请检查照射距离和光束张角', true);
+        return;
+      }
+      done('#光源范围 ' + rangeTarget.value + ' ' + radius.valueAsNumber + ' ' + angle.valueAsNumber);
+    };
+  });
+}
+
+// 场景、台词和地图属性共用选图，保留图片的完整相对路径。
+function mountPicturePicker(box, names, onPick, sub = 'pictures') {
   const rank = n => n.startsWith('导入/') ? 0 : n.includes('/') ? 2 : 1;
   const ordered = [...names].sort((a, b) => rank(a) - rank(b));
   const pageSize = 120;
@@ -67,7 +134,7 @@ function mountPicturePicker(box, names, onPick) {
     });
     const totalPages = Math.max(1, Math.ceil(matches.length / pageSize));
     const current = matches.slice(page * pageSize, (page + 1) * pageSize);
-    grid.innerHTML = current.map(n => `<button type="button" data-picture="${esc(n)}" title="${esc(n)}"><img loading="lazy" src="${img('pictures', n)}" alt=""><span>${esc(n)}</span></button>`).join('') || '<div class="dim">没有符合的图片</div>';
+    grid.innerHTML = current.map(n => `<button type="button" data-picture="${esc(n)}" title="${esc(n)}"><img loading="lazy" src="${img(sub, n)}" alt=""><span>${esc(n)}</span></button>`).join('') || '<div class="dim">没有符合的图片</div>';
     grid.scrollTop = 0;
     pages.hidden = totalPages === 1;
     $('span', pages).textContent = `第 ${page + 1} / ${totalPages} 页 · ${matches.length} 张`;
@@ -85,17 +152,51 @@ function mountPicturePicker(box, names, onPick) {
   query.focus();
 }
 
-// 从列表里挑一个（图片名 / 角色名）
-async function pickDialog(title, path, isImage = false) {
+function pickPictureDialog(title) {
+  return pickPictureAsset(title, 'pictures').then(pick => pick?.name);
+}
+
+function pickPictureAsset(title, initialSub, sources) {
+  return openDialog(`<header><h3>${esc(title)}</h3><button class="quiet small" data-x>关闭</button></header>
+    <div class="dbody">
+      ${sources ? `<div class="picture-filters">
+        <label for="pictureSub">素材分类</label><select id="pictureSub">${Object.entries(sources).map(([sub, label]) => `<option value="${esc(sub)}" ${sub === initialSub ? 'selected' : ''}>${esc(label)}</option>`).join('')}</select>
+        <button type="button" data-local-picture>从电脑选图</button><input type="file" accept="image/*" hidden>
+      </div>` : ''}
+      <div class="picture-picker"></div>
+    </div>`,
+    (d, done) => {
+      const box = $('.picture-picker', d);
+      let request = 0;
+      const load = async sub => {
+        const current = ++request;
+        box.innerHTML = '<div class="loading" role="status">正在读取图片…</div>';
+        try {
+          const { names } = await api('images?sub=' + enc(sub));
+          if (!d.open || current !== request) return;
+          mountPicturePicker(box, names, name => done({ sub, name }), sub);
+        } catch (error) {
+          if (d.open && current === request) box.innerHTML = `<div class="err" role="alert">${esc(error.message)}</div>`;
+        }
+      };
+      $('[data-x]', d).onclick = () => done(null);
+      if (sources) {
+        $('#pictureSub', d).onchange = e => load(e.target.value);
+        const input = $('input[type="file"]', d);
+        $('[data-local-picture]', d).onclick = () => input.click();
+        input.onchange = () => {
+          const file = input.files[0];
+          if (file) done({ file, name: file.name.replace(/\.[^.]+$/, '') || file.name });
+        };
+      }
+      load(initialSub);
+    });
+}
+
+// 从列表里挑一个名字。
+async function pickDialog(title, path) {
   let names;
   try { const r = await api(path); names = r.names || (r.rows || []).filter(x => x.name).map(x => x.name); } catch (e) { toast(e.message, true); return null; }
-  if (isImage) {
-    return openDialog(`<header><h3>${esc(title)}</h3><button class="quiet small" data-x>关闭</button></header><div class="dbody"><div class="picture-picker"></div></div>`,
-      (d, done) => {
-        $('[data-x]', d).onclick = () => done(null);
-        mountPicturePicker($('.picture-picker', d), names, done);
-      });
-  }
   return chooseDialog(title, names);
 }
 

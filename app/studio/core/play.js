@@ -7,6 +7,7 @@
 // 图片带上 missing（游戏里找不到这张图），给预览标红
 const choicecond = require('./choicecond.js');
 const stage = require('./stage.js');
+const { voiceBefore } = require('./audio-cues.js');
 const { isMarked } = require('./scenes.js');
 const { isSettlement } = require('./settlements.js');
 const { readQuestInstruction } = require('./quests.js');
@@ -45,6 +46,13 @@ function createPlayer(project, describer) {
           // 文字代码换成游戏里显示的样子：<center> 居中、\LastGainObj 换成刚得到的东西……
           const shown = codes.render(lines, { gain: ctx.gain });
           const say = { t: 'say', speaker: codes.word(speaker), face: p[0] ? { name: p[0], index: p[1] || 0 } : null, bg: p[2] || 0, pos: p[3] == null ? 2 : p[3], lines: shown.map(l => l.text) };
+          if (ctx.depth === 0) { say.line = i; say.dlgIndex = ctx.dlgIndex++; }
+          ctx.sayTotal++;
+          const voice = voiceBefore(list, i);
+          if (voice) {
+            say.voice = voice;
+            if (P.assetExists && !P.assetExists('audio', 'se', voice)) say.voiceMissing = true;
+          }
           if (shown.some(l => l.align !== 'left')) say.align = shown.map(l => l.align);
           out.push(say);
           i = j - 1;
@@ -54,7 +62,10 @@ function createPlayer(project, describer) {
           const lines = [];
           let j = i + 1;
           while (j < end && list[j] && list[j].code === 405) { lines.push(codes.word(list[j].parameters[0] || '')); j++; }
-          out.push({ t: 'say', speaker: '', face: null, bg: 2, pos: 1, scroll: true, lines });
+          const say = { t: 'say', speaker: '', face: null, bg: 2, pos: 1, scroll: true, lines };
+          if (ctx.depth === 0) say.line = i;
+          ctx.sayTotal++;
+          out.push(say);
           i = j - 1;
           break;
         }
@@ -132,10 +143,13 @@ function createPlayer(project, describer) {
           break;
         }
         // 编辑器自己的演出插件（飘字、动作、扮演、带人的传送）：提一句；别的插件看认不认识
-        case 356: case 357:
-          if (stage.isStageCmd(c) || readQuestInstruction(c)) out.push({ t: 'note', text: describer.describe(c) });
+        case 356: case 357: {
+          const instruction = stage.parseCmd(c);
+          if (instruction?.cmd === 'bgm') out.push({ t: 'sceneBgm', name: instruction.args.name, ending: instruction.args.ending === 'true' });
+          else if (stage.isStageCmd(c) || readQuestInstruction(c)) out.push({ t: 'note', text: (describer.describeInMap ? describer.describeInMap(c, ctx.mapId) : describer.describe(c)) });
           else if (c.code === 357) out.push(...pluginSteps(p));
           break;
+        }
         case 125: case 126: case 127: case 128: { const g = codes.gainOf(c); if (g) ctx.gain = g; break; }
         default: break;
       }
@@ -232,12 +246,12 @@ function createPlayer(project, describer) {
   const DEFAULT_BUST = { ax: 0.5, ay: 1, sx: 100, sy: 100, inverted: [], bufferX: 200, stagger: 0, addY: 0 };
   function timeline(list, o = {}) {
     list = list || [];
-    const ctx = { depth: 0, seen: new Set(o.self ? [o.self] : []) };
+    const ctx = { depth: 0, dlgIndex: 0, sayTotal: 0, mapId: Number(o.mapId) || 0, seen: new Set(o.self ? [o.self] : []) };
     const steps = walk(list, 0, list.length, ctx);
     // 场景里传送过、扮演过别人：游戏里播完会自动换回主角，这里也提一句
     if (isMarked(list) && list.some(c => c && (c.code === 201 || (stage.parseCmd(c) && ['as', 'transfer'].includes(stage.parseCmd(c).cmd)))))
       steps.push({ t: 'note', text: '场景播完：主角回到进场景前的地方，换回原来的样子' });
-    return { screen: screen(), bust: bustSetup() || DEFAULT_BUST, steps };
+    return { screen: screen(), bust: bustSetup() || DEFAULT_BUST, sayTotal: ctx.sayTotal, steps };
   }
   return { timeline, screen };
 }

@@ -125,10 +125,49 @@ function pageBody(box, pg, at) {
       heads.filter(x => Number(x.dataset.ind) === top && !x.classList.contains('shut')).forEach(x => x.click());
       b.dataset.shut = '1'; b.textContent = '展开所有分支';
     };
+    const highlightReadRow = (line, flash = false) => {
+      $$('#modeBody .cue .row.pl-here', box).forEach(x => x.classList.remove('pl-here'));
+      if (line == null) return;
+      const row = $(`#modeBody .cue .row[data-line="${line}"]`, box);
+      if (!row) return;
+      const fold = row.closest('.fold');
+      if (fold && fold.querySelector('.foldbody')?.hidden) fold.querySelector('.foldbtn')?.click();
+      let p = row.previousElementSibling;
+      while (p) {
+        if (p.classList.contains('br') && p.classList.contains('shut') && Number(p.dataset.ind) < Number(row.dataset.ind)) p.click();
+        p = p.previousElementSibling;
+      }
+      row.classList.add('pl-here');
+      row.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      if (flash) setTimeout(() => row.classList.remove('pl-here'), 2200);
+    };
     $('#pbPlay', box).onclick = () => {
       const ta = $('#modeBody textarea', box);
-      if (mode === 'edit' && ta) playText(ta.value, at, '还没保存的台词');
-      else playAt(at);
+      const playOpts = {
+        onStep: s => {
+          if (mode === 'read') highlightReadRow(s.line, false);
+          else if (box._ed) box._ed.highlightSay(s, false);
+        },
+        onClose: () => {
+          $$('#modeBody .cue .row.pl-here', box).forEach(x => x.classList.remove('pl-here'));
+        },
+        onEdit: s => {
+          $$('#modeBody .cue .row.pl-here', box).forEach(x => x.classList.remove('pl-here'));
+          if (!pg.script.editable) {
+            highlightReadRow(s.line, true);
+            toast('这一页结构较特殊，暂为只读视图，已为你定位到对应行');
+            return;
+          }
+          if (mode !== 'edit') {
+            mode = 'edit';
+            try { localStorage.setItem('studio.mode', 'edit'); } catch { }
+            draw();
+          }
+          setTimeout(() => { if (box._ed) box._ed.highlightSay(s, true); }, 20);
+        },
+      };
+      if (mode === 'edit' && ta) playText(ta.value, at, '还没保存的台词', playOpts);
+      else playAt(at, undefined, playOpts);
     };
     if ($('#foldAll', box)) $('#foldAll', box).onchange = e => { FOLD_ALL = !e.target.checked; try { localStorage.setItem('studio.fold', FOLD_ALL ? '1' : '0'); } catch { } draw(); };
     $$('[data-m]', box).forEach(b => b.onclick = () => {
@@ -137,8 +176,8 @@ function pageBody(box, pg, at) {
       try { localStorage.setItem('studio.mode', mode); } catch { }
       draw();
     });
-    if (mode === 'read') $('#modeBody', box).innerHTML = cueSheet(pg.outline, { at });
-    else editBox($('#modeBody', box), pg, at);
+    if (mode === 'read') { box._ed = null; $('#modeBody', box).innerHTML = cueSheet(pg.outline, { at }); }
+    else box._ed = editBox($('#modeBody', box), pg, at);
   };
   draw();
 }
@@ -167,6 +206,7 @@ function cueRow(r) {
     // 台词里的文字代码（<center>、\LastGainObj……）服务器已经换成游戏里显示的样子；鼠标停上去看原文
     const lines = r.align ? r.lines.map((l, k) => `<span class="ln ${r.align[k] || 'left'}">${esc(l) || ' '}</span>`).join('') : r.lines.map(esc).join('\n');
     body = `<div class="say"${r.raw ? ` title="${esc('原文（游戏里会换成左边的样子）：\n' + r.raw.join('\n'))}"` : ''}><span class="spk ${r.speaker ? '' : 'narr'}">${esc(r.speaker || '旁白')}</span><span class="lines">${lines}</span></div>`;
+    if (r.voice) body += `<span class="more">配音 · ${esc(r.voice)}</span>`;
   } else if (r.picture) {
     body = `<span class="act pic"><img loading="lazy" src="${img('pictures', r.picture)}" alt="" onerror="this.remove()"><span>${linkify(r.text)}</span> <span class="ref" data-kind="picture" data-id="${esc(r.picture)}" tabindex="0">看图</span></span>`;
   } else {
@@ -183,7 +223,7 @@ function cueRow(r) {
   const ifb = r.code === 111 && CUE_AT
     ? `<button type="button" class="cndbtn${r.condSrc ? ' on' : ''}" data-ifline="${r.i}" data-iftext="${esc(r.condSrc || '')}" data-iat="${atJS}" title="${r.condSrc ? '改这个条件（留空 = 拆掉条件）' : '这个条件编辑器里改不了，只能拆掉'}">条件</button>`
     : '';
-  return `<div class="row${br}" data-ind="${r.indent}" style="${d}"><span class="rails"></span><div class="body">${br ? '<span class="brchev" aria-hidden="true"></span>' : ''}${body}${link}${cnd}${ifb}${br ? '<span class="brn"></span>' : ''}</div><span class="lnum num">${r.i + 1}</span></div>`;
+  return `<div class="row${br}" data-line="${r.i}" data-ind="${r.indent}" style="${d}"><span class="rails"></span><div class="body">${br ? '<span class="brchev" aria-hidden="true"></span>' : ''}${body}${link}${cnd}${ifb}${br ? '<span class="brn"></span>' : ''}</div><span class="lnum num">${r.i + 1}</span></div>`;
 }
 // 分支开头（如果 / 选了 / 否则 / 按取消时 / 循环…）：点一下收起它下面缩进进去的内容
 const BRANCH_HEADS = new Set([111, 411, 402, 403, 112, 601, 602, 603]);
@@ -295,7 +335,7 @@ function paint(text) {
     else if (/^[#＃]\s*(图|CG|cg|显示图片|清图|清除图片|关闭图片|关图|立绘|退场)/.test(s)) body = `<span class="t-pic">${esc(s)}</span>`;
     else if (/^[#＃]\s*(飘字|动作)/.test(s)) body = `<span class="t-act">${esc(s)}</span>`;
     else if (/^[#＃]\s*选项|^[#＃]\d/.test(s)) body = `<span class="t-choice">${esc(s)}</span>`;
-    else if (/^[#＃]/.test(s)) body = `<span class="t-mark">${esc(s)}</span>`;
+    else if (/^[#＃]|^[@＠]\s*音效(?:\s|$)/.test(s)) body = `<span class="t-mark">${esc(s)}</span>`;
     else if (/^[＋+]/.test(s)) body = `<span class="t-cont">${esc(s.slice(0, 1))}</span>${codes(s.slice(1))}`;
     else { const k = /^([^：:]{1,12})([：:])(.*)$/.exec(s); body = k && S.project.nameBox ? `<span class="t-spk">${esc(k[1])}${esc(k[2])}</span>${codes(k[3])}` : codes(s); }
     return bar + body;
@@ -316,6 +356,7 @@ function scriptInsertBar() {
       <button type="button" class="small" data-ins="settlement" title="执行一组物品、变量和开关指令">结算</button>`)}
     ${writingToolGroup('演出', `<button type="button" class="small" data-ins="pic">图片</button>
       <button type="button" class="small" data-ins="weather" title="在剧情执行到这里时切换天气">天气</button>
+      <button type="button" class="small" data-ins="light">光源与图层</button>
       <button type="button" class="small" data-ins="wait" title="停几秒">等待</button>
       <button type="button" class="small" data-ins="float" title="字从人物头上飘起来">飘字</button>
       <button type="button" class="small" data-ins="act" title="人物走几步、转身、冒气泡（移动路线）">移动</button>
@@ -355,8 +396,9 @@ function openScriptDialog(title, text, opts = {}) {
         switch: async () => { const n = await pickNameOrCreate('插入开关', 'switch'); if (n) insert('#开关 ' + n + ' 开'); },
         item: async () => { const n = await pickDialog('插入物品', 'lookup?kind=item'); if (n) insert('#物品 ' + n + ' +1'); },
         settlement: async () => { const n = await settlementPicker(); if (n) insert('#结算 ' + n); },
-        pic: async () => { const n = await pickDialog('插入图片', 'images?sub=pictures', true); if (n) insert('#图 ' + n); },
+        pic: async () => { const n = await pickPictureDialog('插入图片'); if (n) insert('#图 ' + n); },
         weather: async () => { const line = await weatherDialog(); if (line) insert(line); },
+        light: async () => { const line = await lightControlDialog(mapId); if (line) insert(line); },
         wait: async () => { const sec = await promptDialog('等待', '停几秒', '1'); if (sec && Number(sec) > 0) insert('#等待 ' + sec); },
         float: async () => { const who = await whoDialog('飘字：字从谁头上冒出来', ['画面']); if (who) insert('#飘字 ' + who + '：'); },
         act: async () => { const who = await whoDialog('移动路线：谁动'); if (who) insert('#移动 ' + who + ' '); },
@@ -397,6 +439,7 @@ function editBox(box, pg, at) {
             <button class="small" id="collectSettlement" type="button">选中多行收成结算组</button>`)}
           ${writingToolGroup('演出', `<button class="small" id="insPic">图片</button>
             <button class="small" id="insWeather" title="在剧情执行到这里时切换天气">天气</button>
+            <button class="small" id="insLight">光源与图层</button>
             ${inScene ? '<button class="small" id="insAs" title="场景里主角的小人换成别人，场景播完自动换回">扮演</button>' : ''}
             <button class="small" id="insFloat" title="字从人物头上飘起来">飘字</button>
             <button class="small" id="insAct" title="人物走几步、转身、冒气泡（移动路线）">移动</button>
@@ -407,7 +450,7 @@ function editBox(box, pg, at) {
       <div class="dim edhint" id="edHint"></div>
     </div>
     <div class="blocks" id="blocks" tabindex="-1" hidden></div>
-    <div class="editor"><div class="edstack"><pre aria-hidden="true"></pre><textarea spellcheck="false" aria-label="台词"></textarea></div></div>
+    <div class="editor"><div class="ed-flash" hidden aria-hidden="true"></div><div class="edstack"><pre aria-hidden="true"></pre><textarea spellcheck="false" aria-label="台词"></textarea></div></div>
     <div class="edplain" hidden>这台电脑上着色层和输入框的折行对不上，先关掉了颜色，免得看着改这一行、其实改到别的行（不影响保存）。</div>
     <div class="edbar">
       <button class="primary" id="saveTxt" disabled>保存台词</button>
@@ -543,8 +586,12 @@ function editBox(box, pg, at) {
         ${r.unchanged ? '' : cueSheet(r.outline, { all: true }).replace('class="card cue"', 'class="cue"')}</div>`);
     } catch (e) { showMsg(`<div class="err">${esc(e.message)}</div>`); }
   };
-  $('#insPic', box).onclick = async () => { const n = await pickDialog('插入图片', 'images?sub=pictures', true); if (n) insert('#图 ' + n); };
+  $('#insPic', box).onclick = async () => { const n = await pickPictureDialog('插入图片'); if (n) insert('#图 ' + n); };
   $('#insWeather', box).onclick = async () => { const line = await weatherDialog(); if (line) insert(line); };
+  $('#insLight', box).onclick = async () => {
+    try { const line = await lightControlDialog(at.type === 'map' ? at.map : 0); if (line) insert(line); }
+    catch (e) { toast(e.message, true); }
+  };
   $('#insSay', box).onclick = async () => { const n = await pickDialog('插入人物', 'lookup?kind=actor'); if (n) insert(n + '：'); };
   $('#insChoice', box).onclick = async () => { const t = await choiceBuilder(); if (t) insert(t); };
   $('#insIf', box).onclick = async () => { const c = await ifBuilder(); if (c) insert('#如果 ' + c + '\n#结束'); };
@@ -579,7 +626,88 @@ function editBox(box, pg, at) {
   $('#insFloat', box).onclick = async () => { const who = await whoDialog('飘字：字从谁头上冒出来', ['画面']); if (who) insert('#飘字 ' + who + '：'); };
   $('#insAct', box).onclick = async () => { const who = await whoDialog('移动路线：谁动'); if (who) insert('#移动 ' + who + ' '); };
   $('#insBalloon', box).onclick = async () => { const l = await balloonLine('本事件'); if (l) insert(l); };
+  const flashEl = $('.ed-flash', wrap);
+  let flashTimer = 0;
+  function locateDialogueInScript(text, targetSay) {
+    const rawLines = String(text || '').split('\n');
+    const offsets = [];
+    let pos = 0;
+    for (const l of rawLines) { offsets.push(pos); pos += l.length + 1; }
+    let inShop = false, dlgCount = 0;
+    const candidates = [];
+    for (let i = 0; i < rawLines.length; i++) {
+      const m = /^((?:│ ?)*)(.*)$/.exec(rawLines[i]);
+      let inner = m ? m[2] : rawLines[i];
+      const km = /^[#＃]([1-6])(?:\s+([\s\S]*))?$/.exec(inner);
+      if (km) inner = (km[2] || '').trim();
+      if (inShop) {
+        if (BLK_SHOP_END.test(inner)) inShop = false;
+        continue;
+      }
+      if (BLK_SHOP_HEAD.test(inner)) { inShop = true; continue; }
+      const kind = blkKind(inner);
+      const isCaption = kind === 'cmd' && /^[#＃]\s*字幕[\s:：]/.test(inner);
+      if (kind !== 'say' && !isCaption) continue;
+      let endLine = i;
+      if (kind === 'say') {
+        while (endLine + 1 < rawLines.length) {
+          const m2 = /^((?:│ ?)*)(.*)$/.exec(rawLines[endLine + 1]);
+          let inner2 = m2 ? m2[2] : rawLines[endLine + 1];
+          const km2 = /^[#＃]([1-6])(?:\s+([\s\S]*))?$/.exec(inner2);
+          if (km2) inner2 = (km2[2] || '').trim();
+          if (blkKind(inner2) === 'more') endLine++;
+          else break;
+        }
+      }
+      candidates.push({ dlgIndex: dlgCount++, lineIdx: i, endLine, start: offsets[i], end: offsets[endLine] + rawLines[endLine].length, raw: rawLines.slice(i, endLine + 1).join('\n') });
+    }
+    if (targetSay?.dlgIndex != null && candidates[targetSay.dlgIndex]) return candidates[targetSay.dlgIndex];
+    const first = String(targetSay?.lines?.[0] || '').trim();
+    if (first) {
+      const byText = candidates.find(c => c.raw.includes(first));
+      if (byText) return byText;
+    }
+    return candidates[0] || null;
+  }
+  function highlightSay(targetSay, focus = false) {
+    const hit = locateDialogueInScript(ta.value, targetSay);
+    if (!hit) return;
+    if (mode === 'blocks' && blocks) {
+      if (focus) blocksHost.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      blocks.focusLine(hit.lineIdx, focus);
+      return;
+    }
+    sync(); fit();
+    const walker = document.createTreeWalker(pre, NodeFilter.SHOW_TEXT);
+    let n, left = hit.start, last = null;
+    while ((n = walker.nextNode())) { last = n; if (left <= n.length) break; left -= n.length; }
+    n = n || last;
+    if (n) {
+      const r = document.createRange();
+      r.setStart(n, Math.min(left, n.length));
+      r.collapse(true);
+      const rc = r.getClientRects()[0] || r.getBoundingClientRect();
+      const wr = wrap.getBoundingClientRect();
+      const lh = parseFloat(getComputedStyle(ta).lineHeight) || 24.5;
+      const lineTopInWrap = wrap.scrollTop + (rc.top - wr.top);
+      const targetScroll = Math.max(0, lineTopInWrap - Math.max(lh * 2, (wrap.clientHeight - lh * (hit.endLine - hit.lineIdx + 1)) / 2));
+      if (focus) wrap.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      wrap.scrollTo({ top: targetScroll, behavior: 'smooth' });
+      if (flashEl) {
+        clearTimeout(flashTimer);
+        flashEl.style.top = Math.max(6, lineTopInWrap - 3) + 'px';
+        flashEl.style.height = Math.max(lh, (hit.endLine - hit.lineIdx + 1) * lh + 6) + 'px';
+        flashEl.hidden = false;
+        flashTimer = setTimeout(() => { flashEl.hidden = true; }, 1800);
+      }
+    }
+    if (focus) {
+      ta.focus({ preventScroll: true });
+      ta.setSelectionRange(hit.start, hit.end);
+    }
+  }
   setMode(mode);
+  return { highlightSay };
 }
 
 

@@ -1,7 +1,7 @@
 'use strict';
 const { blankPage, END, int, need } = require('../lib/util.js');
 
-const templates = { chest: '宝箱', pickup: '拾取物', door: '钥匙门', passage: '隐藏通道', inn: '旅馆', save: '存档点', shop: '商店' };
+const templates = { chest: '宝箱', pickup: '拾取物', door: '钥匙门', passage: '隐藏通道', inn: '旅馆', save: '存档点', shop: '商店', inspect: '调查文字' };
 const defaultModes = Object.fromEntries(Object.keys(templates).map(kind => [kind, ['chest', 'pickup'].includes(kind) ? 'once' : 'repeat']));
 const cmd = (code, ...parameters) => ({ code, indent: 0, parameters });
 const nested = list => list.map(c => ({ ...c, indent: c.indent + 1 }));
@@ -52,6 +52,13 @@ function makeTemplate(T, kind, b, project, checkImage) {
       cmd(402, 1, '离开'), { ...END(), indent: 1 }, cmd(404), END()];
   } else if (kind === 'save') {
     page.list = [...markUsed, cmd(352), END()];
+  } else if (kind === 'inspect') {
+    const text = String(b.text || '').trim();
+    need(text, '请填写调查时显示的文字');
+    const lines = text.split(/\r?\n/);
+    page.list = [...markUsed];
+    for (let i = 0; i < lines.length; i += 4) page.list.push(T.script.msgHead(''), ...lines.slice(i, i + 4).map(line => cmd(401, line)));
+    page.list.push(END());
   } else if (kind === 'shop') {
     const goods = String(b.goods || '').trim();
     const source = /^[#＃]\s*商店/.test(goods) ? goods : '#商店 ' + goods.split(/\r?\n/).filter(line => line.trim()).join(' | ');
