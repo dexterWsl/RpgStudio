@@ -5,6 +5,7 @@
 //   node tools/build-release.js                       用 app/version.json 里的版本号
 //   node tools/build-release.js --version v2026.11.04 指定版本（开头的 v 会去掉）
 //   node tools/build-release.js --runtime D:\runtime\node   不下载，直接用现成的 runtime\node
+//   node tools/build-release.js --demo-mz <MZ 工程目录>      随包放入可直接运行的灯塔演示
 //   node tools/build-release.js --node 22.23.4 --mirror https://npmmirror.com/mirrors/node
 //
 // 产物：dist/rpgStudio-<版本>-win-x64.zip 和同名 .sha256
@@ -38,6 +39,7 @@ const nodeVersion = String(arg('--node', NODE_VERSION)).replace(/^v/i, '');
 const mirror = String(arg('--mirror', 'https://nodejs.org/dist')).replace(/\/+$/, '');
 const outDir = path.resolve(arg('--out', path.join(ROOT, 'dist')));
 const runtimeSrc = arg('--runtime', '');
+const demoMZ = arg('--demo-mz', process.env.RPGSTUDIO_DEMO_MZ || '');
 const noRuntime = flag('--no-runtime');           // 轻量包：不带 node.exe，要求电脑上装了 Node.js 18+
 const folderName = `rpgStudio-${version}`;
 const stage = path.join(outDir, '.stage', folderName);
@@ -143,6 +145,42 @@ function targetRuntimeVersion() {
   try { return execFileSync(path.join(runtimeSrc, 'node.exe'), ['-v'], { encoding: 'utf8' }).trim(); } catch { return ''; }
 }
 
+function getDemo(dest) {
+  const archive = path.join(dest, 'bundled', 'lighthouse-case.zip');
+  if (!demoMZ) {
+    const prepared = path.join(ROOT, 'bundled', 'lighthouse-case.zip');
+    if (!fs.existsSync(prepared)) return;
+    fs.mkdirSync(path.dirname(archive), { recursive: true });
+    fs.copyFileSync(prepared, archive);
+    say('随包演示：海岬灯塔伪装案');
+    return;
+  }
+  step('随包演示：海岬灯塔伪装案');
+  const { prepare, title } = require('../examples/lighthouse-case/prepare.cjs');
+  const game = prepare(demoMZ, fs.mkdtempSync(path.join(path.dirname(dest), 'lighthouse-demo-')));
+  const settings = path.join(game, 'rpgstudio.json');
+  const config = JSON.parse(fs.readFileSync(settings, 'utf8'));
+  config.engineFrom = 'RPG Maker MZ';
+  fs.writeFileSync(settings, JSON.stringify(config, null, 2) + '\n', 'utf8');
+  require('../app/studio/core/launcher.js').write(game, { title });
+  const files = listTree(game)
+    .filter(rel => !/^(?:backups|save|movies)\//i.test(rel) && !/\.(?:mp4|webm|mov|avi|mkv|m4v|wmv|flv|mts|m2ts|3gp)$/i.test(rel));
+  const entries = files.map(rel => ({ name: rel, data: fs.readFileSync(path.join(game, rel)) }));
+  entries.push({
+    name: '版权与使用说明.txt',
+    data: Buffer.from([
+      '《海岬灯塔伪装案》使用 RPG Maker MZ 制作。',
+      'RPG Maker MZ ©Gotcha Gotcha Games Inc./YOJI OJIMA 2020',
+      'RPG MAKER is a registered trademark or trademark owned by Gotcha Gotcha Games Inc.',
+      '不得将原版引擎或原版素材从游戏中提取、修改或单独分发，也不得提取其中的原版素材用于其他游戏。',
+    ].join('\n') + '\n', 'utf8'),
+  });
+  fs.mkdirSync(path.dirname(archive), { recursive: true });
+  const zip = writeZip(entries);
+  fs.writeFileSync(archive, zip);
+  say(`完整游戏 ${mb(zip.length)}（${entries.length} 个文件）`);
+}
+
 // ---------- 3. 先自己体检一遍 ----------
 function smokeTest(dir) {
   if (noRuntime) { step('自检：轻量包不带运行环境，跳过'); return; }
@@ -182,6 +220,7 @@ function pack(dir) {
   try {
     if (!noRuntime) await getRuntime(path.join(stage, 'runtime', 'node'));
     getApp(stage);
+    getDemo(stage);
     smokeTest(stage);
     if (!flag('--no-zip')) pack(stage);
     if (!flag('--keep-stage')) fs.rmSync(path.join(outDir, '.stage'), { recursive: true, force: true });

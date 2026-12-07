@@ -11,22 +11,30 @@ const layeredPortrait = require('../../app/studio/core/layered-portrait.js');
 const animatedPortrait = require('../../app/studio/core/animated-portrait.js');
 const { installRuntimePlugin } = require('../../app/studio/core/runtime-plugin.js');
 
-function prepare(engineDir, destination) {
-  const engine = engineInfo(engineDir);
-  if (!engine.ok) throw new Error(engine.error);
-  const required = [
-    'img/characters/Actor1.png',
-    'img/characters/People1.png',
-    'img/system/Balloon.png',
-    'audio/se/Door2.ogg',
-    'audio/se/Thunder9.ogg',
-    ...['Inside_A2', 'Inside_A4', 'Inside_A5', 'Inside_B', 'Inside_C', 'SF_Outside_B']
-      .map(name => `img/tilesets/${name}.png`),
-  ];
-  const missing = required.filter(file => !fs.existsSync(path.join(engine.dir, file)));
-  if (missing.length) throw new Error('请使用带完整原版素材的 MZ newdata 目录。缺少 ' + missing.join('、'));
+const title = '海岬灯塔伪装案';
+const required = [
+  'img/characters/Actor1.png',
+  'img/characters/People1.png',
+  'img/system/Balloon.png',
+  'audio/se/Door2.ogg',
+  'audio/se/Thunder9.ogg',
+  ...['Inside_A2', 'Inside_A4', 'Inside_A5', 'Inside_B', 'Inside_C', 'SF_Outside_B']
+    .map(name => `img/tilesets/${name}.png`),
+];
 
-  const title = '海岬灯塔伪装案';
+function inspectSource(engineDir) {
+  const engine = engineInfo(engineDir);
+  if (!engine.ok) return engine;
+  const missing = required.filter(file => {
+    try { const stat = fs.statSync(path.join(engine.dir, file)); return !stat.isFile() || stat.size === 0; }
+    catch { return true; }
+  });
+  return missing.length ? { ok: false, error: '示例需要带原版素材的 MZ 工程。缺少 ' + missing.join('、') } : engine;
+}
+
+function prepare(engineDir, destination) {
+  const engine = inspectSource(engineDir);
+  if (!engine.ok) throw new Error(engine.error);
   const { dir } = createGame(destination, { title, engineDir: engine.dir, copyAssets: false });
   const optional = ['Window', 'ButtonSet', 'IconSet', 'GameOver', 'Shadow1']
     .map(name => `img/system/${name}.png`)
@@ -56,17 +64,17 @@ function prepare(engineDir, destination) {
   for (const plugin of [layeredPortrait, animatedPortrait, games, variableRules]) {
     installRuntimePlugin(dir, backups, { entry: plugin.ENTRY, source: plugin.SOURCE, backupPrefix: plugin.ENTRY.name });
   }
-  fs.rmSync(path.join(dir, 'backups'), { recursive: true, force: true });
-  console.log('灯塔工程已生成 ' + dir);
+  return dir;
 }
 
-const [engineDir, dest] = process.argv.slice(2);
-if (!engineDir) {
-  console.error('用法  node examples/lighthouse-case/prepare.cjs <MZ 的 newdata 目录> [空的输出目录]');
-  process.exitCode = 1;
-} else {
+module.exports = { title, inspectSource, prepare };
+
+if (require.main === module) {
   try {
-    prepare(engineDir, dest || path.resolve(__dirname, '../../data/examples/lighthouse-case'));
+    const [engineDir, dest] = process.argv.slice(2);
+    if (!engineDir) throw new Error('用法  node examples/lighthouse-case/prepare.cjs <MZ 的 newdata 目录> [空的输出目录]');
+    const dir = prepare(engineDir, dest || path.resolve(__dirname, '../../data/examples/lighthouse-case'));
+    console.log('灯塔工程已生成 ' + dir);
   } catch (error) {
     console.error(error.message);
     process.exitCode = 1;

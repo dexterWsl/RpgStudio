@@ -43,7 +43,7 @@ node app/studio/test/progress.js  "D:\Games\我的游戏"   # 剧情进度自检
 
 ## 示例工程
 
-[海岬灯塔伪装案](examples/lighthouse-case/README.md) 可从本机 RPG Maker MZ 安装目录生成，演示同地图图层切换、雨夜手电、配音、变量组、一笔画、推箱子和追捕。
+[海岬灯塔伪装案](examples/lighthouse-case/README.md) 演示同地图图层切换、雨夜手电、配音、变量组、一笔画、推箱子和追捕。包含完整演示的发行包启动后，选择游戏页顶部有「查看工程」和「直接试玩」。
 
 ## 素材工具
 
@@ -105,7 +105,10 @@ node tools/build-release.js                              # 用 app/version.json 
 node tools/build-release.js --version v2026.11.04        # 指定版本（开头的 v 会去掉）
 node tools/build-release.js --runtime .\runtime\node     # 不联网，直接用现成的 runtime\node
 node tools/build-release.js --no-runtime --out dist-lite # 轻量包：不带 Node.js
+node tools/build-release.js --runtime .\runtime\node --demo-mz "D:\RPG Maker MZ\newdata" # 打入可直接试玩的灯塔演示
 ```
+
+`--demo-mz` 只在制作完整演示包时使用，指向含原版图块和角色素材的 RPG Maker MZ 工程。已准备好的完整演示也可放到 `bundled/lighthouse-case.zip` 供打包时复用。随包演示在首次打开时会生成本地工作副本。
 
 产物在 `dist/`：
 

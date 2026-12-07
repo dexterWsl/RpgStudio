@@ -6,6 +6,7 @@
 # ---- 本地数据（每个人自己的，不进仓库）----
 /data/*
 !/data/.keep
+/bundled/
 /app/studio/data/
 /backups/
 /logs/

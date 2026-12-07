@@ -132,15 +132,17 @@ async function main() {
   const HOST = arg('--host', '127.0.0.1');
   const want = Number(arg('--port', process.env.RPGSTUDIO_PORT || 8700));
   let port = 0;
-  const running = await existing(want, HOST);
-  if (running && !flag('--check')) {
-    ok(`已经有一个 rpgStudio 在 ${want} 端口运行，直接打开它`);
-    const url = `http://${HOST}:${want}/studio`;
+  for (let p = want; p < want + 30; p++) {
+    if (await portFree(p, HOST)) { port = p; break; }
+    if (flag('--check') || gameDir) continue;
+    const running = await existing(p, HOST);
+    if (running?.data !== DATA || running.version !== (ver?.version || '') || (running.root && running.root !== HOME)) continue;
+    ok(`这个 rpgStudio 已在 ${p} 端口运行，直接打开它`);
+    const url = `http://${HOST}:${p}/studio`;
     if (!flag('--no-open')) openBrowser(url);
     console.log('\n  ' + url + '\n');
     return 0;
   }
-  for (let p = want; p < want + 30; p++) if (await portFree(p, HOST)) { port = p; break; }
   if (port) ok(port === want ? `端口 ${port} 可以用` : `端口 ${want} 被占用，换成 ${port}`);
   else { bad(`端口 ${want}~${want + 29} 都被占用`); note('关掉占用端口的程序，或者用 --port 换一个'); fail = true; }
   ok(`系统：${os.type()} ${os.release()}（${process.arch}）`);
@@ -177,7 +179,7 @@ async function main() {
       if (u.pathname === '/') { res.writeHead(302, { location: '/studio' }); return res.end(); }
       if (u.pathname === '/api/studio/local') {
         res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
-        return res.end(JSON.stringify({ app: 'rpgStudio', local: true, version: ver ? ver.version : '', data: DATA }));
+        return res.end(JSON.stringify({ app: 'rpgStudio', local: true, version: ver ? ver.version : '', data: DATA, root: HOME }));
       }
       if (await studio.handle(req, res, u)) return;
       res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });

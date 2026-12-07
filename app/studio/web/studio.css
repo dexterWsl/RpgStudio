@@ -517,6 +517,7 @@ dialog.dlg-map-resize{width:min(760px,calc(100vw - 24px))}
 /* 工程页 */
 .projlist{display:flex;flex-direction:column;gap:8px}
 .projcard{display:flex;align-items:center;gap:14px;padding:12px 14px}
+.bundled-example{margin-bottom:12px}
 .projcard.cur{border-color:#2f4c68}
 .projcard.bad{opacity:.75}
 .pc-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}

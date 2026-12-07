@@ -10,17 +10,23 @@
 //   POST projects/merge {id, upstream, out}  把当前改动合进新版本，写到新文件夹
 //   GET  projects/engines          本机默认引擎和可选来源
 //   POST projects/new {title, hero, engine?, copyAssets?, saveDefault?}   新建空白游戏，省略 engine 使用默认 MZ
+//   POST projects/lighthouse-example   打开随包的完整示例
 const fs = require('fs');
 const path = require('path');
 const { need, UserError } = require('../lib/util.js');
 const { writeZip } = require('../core/zip.js');
 const Blank = require('../core/blank.js');
 const Patch = require('../core/patch.js');
+const exampleZip = path.resolve(__dirname, '../../../bundled/lighthouse-case.zip');
+const exampleTitle = '海岬灯塔伪装案';
+const exampleSource = '随包演示 · 海岬灯塔伪装案';
+const isExample = p => p.source === exampleSource;
 
 module.exports = function (ctx) {
   const reg = ctx.registry;
   const off = () => need(reg, '这个服务没有打开工程列表（只有本机版 / 编辑器里有）');
   const maxUpload = ctx.maxUpload;
+  const openingExamples = new Map();
   const engineHome = () => path.join(path.dirname(reg.dir()), 'engines', 'mz');
   const installedEngines = () => ctx.canConfigure() ? Blank.findRpgMakerMZ().map(Blank.engineInfo).filter(info => info.ok) : [];
   const view = () => {
@@ -30,6 +36,7 @@ module.exports = function (ctx) {
       current: cur ? cur.id : '',
       dir: reg.dir(),
       canImportFolder: ctx.canConfigure(),
+      lighthouseExample: fs.existsSync(exampleZip) ? exampleTitle : '',
       list: reg.list().map(p => {
         const info = reg.inspectGame(p.gameDir);
         return { id: p.id, name: p.name, mode: p.mode, builtin: !!p.builtin, gameDir: p.gameDir, source: p.source || '', addedAt: p.addedAt || 0, hasBaseline: !!reg.baselineDir(p), ok: info.ok, error: info.error || '', title: info.title || '', engine: info.engine || '', maps: info.maps || 0, encryptedImages: !!info.encryptedImages };
@@ -46,7 +53,7 @@ module.exports = function (ctx) {
           const installed = installedEngines();
           const preferred = cached.ok ? cached : installed[0];
           const installs = installed.map(info => ({ path: info.dir, label: 'RPG Maker MZ 自带的空白工程', version: info.version, newdata: true }));
-          const games = reg.list().map(p => ({ p, e: Blank.engineInfo(p.gameDir) })).filter(x => x.e.ok)
+          const games = reg.list().filter(p => !isExample(p)).map(p => ({ p, e: Blank.engineInfo(p.gameDir) })).filter(x => x.e.ok)
             .map(x => ({ project: x.p.id, label: x.p.name, version: x.e.version || '', path: x.p.gameDir }));
           return { default: preferred ? { version: preferred.version, cached: cached.ok } : null, installs, games, canBrowse: ctx.canConfigure() };
         },
@@ -84,6 +91,25 @@ module.exports = function (ctx) {
         },
       },
       post: {
+        async 'projects/lighthouse-example'() {
+          off();
+          need(fs.existsSync(exampleZip), '这个安装包里没有灯塔演示');
+          const existing = reg.list().find(p => isExample(p) && reg.inspectGame(p.gameDir).ok);
+          if (existing) {
+            reg.use(existing.id);
+            return { id: existing.id };
+          }
+          const workspace = reg.dir();
+          let opening = openingExamples.get(workspace);
+          if (!opening) {
+            opening = reg.importZip(exampleZip, { name: exampleTitle, source: exampleSource })
+              .finally(() => openingExamples.delete(workspace));
+            openingExamples.set(workspace, opening);
+          }
+          try {
+            return { id: (await opening).project.id };
+          } catch (err) { throw new UserError(err.message); }
+        },
         'projects/new'(b) {
           off();
           const title = String(b.title || '').trim();
@@ -96,6 +122,7 @@ module.exports = function (ctx) {
             if (source?.project) {
               const project = reg.get(String(source.project));
               need(project, '没有这个工程');
+              need(!isExample(project), '随包演示的引擎和素材供该游戏使用，请选择自己的 MZ 引擎来源');
               info = Blank.engineInfo(project.gameDir);
             } else if (source) {
               need(ctx.canConfigure(), '只有管理员能从这台电脑上的文件夹拷引擎');

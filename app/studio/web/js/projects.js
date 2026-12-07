@@ -63,7 +63,18 @@ async function viewProjects(main, sub) {
   const cur = v.list.find(p => p.id === v.current);
   main.innerHTML = `<div class="page">
     <div class="titlebar"><h1>选择游戏</h1><span class="dim">打开已有游戏，或导入你自己的 RPG Maker MZ / MV 文件夹</span></div>
-    ${S.noGame ? `<div class="warnline">${esc(S.noGame)}。换一个工程，或者导入一个游戏。</div>` : ''}
+    ${v.lighthouseExample ? `<div class="card projcard bundled-example">
+      <div class="pc-main">
+        <div class="pc-title"><b>${esc(v.lighthouseExample)}</b><span class="tag acc">随包演示</span></div>
+        <div class="pc-meta">雨夜探案，体验地图图层、手电、配音、机关与追捕。</div>
+        <div class="pc-meta" id="lighthouseError" role="status"></div>
+      </div>
+      <div class="pc-acts">
+        <button type="button" class="small" data-lighthouse="open">查看工程</button>
+        <button type="button" class="primary small" data-lighthouse="play">▶ 直接试玩</button>
+      </div>
+    </div>` : ''}
+    ${S.noGame && (v.list.length || !v.lighthouseExample) ? `<div class="warnline">${esc(S.noGame)}。换一个工程，或者导入一个游戏。</div>` : ''}
     <div class="projlist">${v.list.map(p => `<div class="card projcard ${p.id === v.current ? 'cur' : ''} ${p.ok ? '' : 'bad'}">
       <div class="pc-main">
         <div class="pc-title"><b>${esc(p.name)}</b>${p.ok ? `<span class="tag">${esc(p.engine)}</span>` : ''}${p.id === v.current ? '<span class="tag acc">当前</span>' : ''}</div>
@@ -101,6 +112,26 @@ async function viewProjects(main, sub) {
     <p class="dim" style="margin-top:8px;font-size:12.5px">复制进来的游戏放在 ${esc(v.dir)}</p>
   </div>`;
   bindMenu(main);
+  const lighthouseButtons = $$('[data-lighthouse]', main);
+  lighthouseButtons.forEach(button => button.onclick = async () => {
+    const play = button.dataset.lighthouse === 'play';
+    const tab = play ? window.open('about:blank', '_blank') : null;
+    const error = $('#lighthouseError', main);
+    error.textContent = '正在打开演示…';
+    lighthouseButtons.forEach(b => { b.disabled = true; });
+    try {
+      const { id } = await api('projects/lighthouse-example', {});
+      const playPath = '/play/' + enc(id) + '/?new=1';
+      if (tab && !tab.closed) tab.location.href = playPath;
+      else if (play) { location.href = playPath; return; }
+      location.hash = '#/opening';
+      location.reload();
+    } catch (e) {
+      if (tab && !tab.closed) tab.close();
+      error.textContent = e.message;
+      lighthouseButtons.forEach(b => { b.disabled = false; });
+    }
+  });
   $$('[data-use]', main).forEach(b => b.onclick = () => switchProject(b.dataset.use));
   for (const p of v.list.filter(x => !x.builtin)) {
     $('#pr-' + p.id).onclick = async () => {
