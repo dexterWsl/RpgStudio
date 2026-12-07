@@ -297,6 +297,7 @@ async function main() {
     const swChase = await post('name', { kind: 'switch', id: 4, name: '追捕开始' });
     const swArrest = await post('name', { kind: 'switch', id: 5, name: '真凶落网' });
     const varClues = await post('name', { kind: 'var', id: 1, name: '线索进度' });
+    await post('name', { kind: 'var', id: 'new', name: '主角名称' });
     assert.equal(swRain.id, 1);
     assert.equal(swPower.id, 2);
     assert.equal(swWeapon.id, 3);
@@ -769,35 +770,49 @@ async function main() {
     });
     await post('mark/set', { at: { type: 'map', map: 1, ev: 2, page: 2 }, mark: '已制服' });
 
-    // --- EV 6：开场与案情调度 (10, 12) ---
-    // 第 1 页（默认 Autorun）：白天凶案序幕 → 切入暴雨黑夜手电勘查 → 立即把自由移动权交给玩家！
-    await post('page/settings', { map: 1, ev: 6, page: 0, priorityType: 0, trigger: 3 });
-    await post('text', {
-      at: { type: 'map', map: 1, ev: 6, page: 0 },
-      text: [
-        '#插件 RpgStudio_AnimatedPortrait hide',
-        '#图层 雨夜水渍/血迹/机关 隐藏',
-        '#场景 杀人隐藏线索',
-        '#音效 Thunder9 90',
-        '#图层 雨夜水渍/血迹/机关 显示',
-        '#天气 暴雨 8 0.5',
-        '#色调 夜晚 0.5',
-        '#音乐 雨夜勘查 85',
-        '#环境音 雨幕 50',
-        '#光源 主角 开',
-        '#光源范围 主角 7.5 85',
-        '#动作 主角 转上',
-        '#插件 RpgStudio_AnimatedPortrait show',
-        '#插件 RpgStudio_AnimatedPortrait motion（walk，90）',
-        '#气泡 ！ 尸体',
-        '#立绘 林默 凝重 左',
-        '林默：暴雨封死了海岬，趁涨潮前查清大厅全部疑点！@林默_01.ogg',
-        '#退场 林默',
-        '周铭：井口有人遇害！请用方向键打手电搜查五处标记线索！',
-        '#开关 暴雨勘查 开',
-      ].join('\n'),
+    // 游戏开场：用三页分别编排起名、序章和雨夜接管前的演出。
+    const opening = await get('opening');
+    await post('opening/save', {
+      revision: opening.revision,
+      enabled: true,
+      stage: opening.stage,
+      handoff: { ...opening.stage, dir: 8 },
+      pages: [
+        { id: 1, title: '主角起名', text: [
+          '#插件 RpgStudio_AnimatedPortrait hide',
+          '#弹窗 请输入主角名称 | 默认 林默',
+          '@请输入名称',
+          '#变量 主角名称=@请输入名称',
+          '#改名 主角=@请输入名称',
+        ].join('\n') },
+        { id: 2, title: '序章 · 布置犯罪现场', text: [
+          '#图层 雨夜水渍/血迹/机关 隐藏',
+          '#场景 杀人隐藏线索',
+        ].join('\n') },
+        { id: 3, title: '雨夜勘查', text: [
+          '#音效 Thunder9 90',
+          '#图层 雨夜水渍/血迹/机关 显示',
+          '#天气 暴雨 8 0.5',
+          '#色调 夜晚 0.5',
+          '#音乐 雨夜勘查 85',
+          '#环境音 雨幕 50',
+          '#光源 主角 开',
+          '#光源范围 主角 7.5 85',
+          '#动作 主角 转上',
+          '#插件 RpgStudio_AnimatedPortrait show',
+          '#插件 RpgStudio_AnimatedPortrait motion（walk，90）',
+          '#气泡 ！ 尸体',
+          '#立绘 林默 凝重 左',
+          '林默：暴雨封死了海岬，趁涨潮前查清大厅全部疑点！@林默_01.ogg',
+          '#退场 林默',
+          '周铭：井口有人遇害！请用方向键打手电搜查五处标记线索！',
+          '#开关 暴雨勘查 开',
+        ].join('\n') },
+      ],
     });
 
+    // EV 6 从第 2 页开始处理勘查、推理与追捕。
+    await post('page/settings', { map: 1, ev: 6, page: 0, priorityType: 0, trigger: 0 });
     // 第 2 页（暴雨勘查 = 开，trigger = 0 空页）：玩家完全自由移动探索、破译机关！
     await post('page/add', { map: 1, ev: 6 });
     await post('page/settings', {

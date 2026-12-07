@@ -42,8 +42,7 @@ function anchorTextOf(describer) {
       case 402: return '选了「' + (p[1] ?? '') + '」';
       case 403: return '按取消时';
       case 404: return '选项结束';
-      // 条件（如果 / 否则 / 结束）写成 # 开头，和别的内容行一样能在改台词里改；
-      //   条件认不出来（脚本、独立开关…）时退回 ■，只读
+      // 已保存的条件保留结构行，脚本也接受 #如果 写法。
       case 411: return '否则';
       case 412: return '条件结束';
       case 111: return '如果 ' + describer.condText(p);
@@ -92,6 +91,18 @@ function createTools(o) {
   const pics = pictureRules({ ...picOptions, isPlugin: isPluginCmd });
   const describer = createDescriber(project, { isClearAll: pics.isClearAll });
   const script = createScript(project, { pics, nameBox, engine: project.engine().name, picSize: n => project.imageSize('pictures', n), pluginArgs });
+  const condSrc = params => {
+    const source = describer.condSrc(params);
+    if (!source) return '';
+    const named = source.replace(/^(变量|开关) (\d+)(?= )/, (_, kind, id) =>
+      kind + ' ' + script.refText(kind === '变量' ? 'var' : 'switch', Number(id)));
+    for (const text of new Set([named, source])) {
+      try {
+        if (JSON.stringify(script.condParams(text, { strict: true })) === JSON.stringify(params)) return text;
+      } catch { /* 名字不能无损解析时试编号。 */ }
+    }
+    return '';
+  };
   const style = project.messageStyle();
   const merger = createMerger({
     pics, nameBox, isPluginCmd,
@@ -100,6 +111,7 @@ function createTools(o) {
     refText: script.refText,
     describe: describer.describe,
     anchorText: anchorTextOf(describer),
+    condSrc,
     parseScript: script.parseScript,
     scriptCommands: script.scriptCommands,
     stagingLine: script.stagingLine, stagingCommand: script.stagingCommand,

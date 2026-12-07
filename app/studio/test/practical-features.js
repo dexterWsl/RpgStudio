@@ -148,6 +148,97 @@ async function test() {
     assert.equal(liveTl.steps.find(s => s.t === 'say').dlgIndex, 0);
     assert(liveTl.steps.some(s => s.t === 'note' && s.text === '显示地图第 3 层「雨夜水渍/血迹/机关」'));
 
+    // 场景仍可通过公共事件编号调用，菜单有独立的分类标识。
+    const scene = await api('scene/create', { name: '序章', text: '序章旁白' });
+    const ce = await api('ce/create', { name: '核对线索' });
+    const ces = (await api('ces')).ces;
+    assert.equal(ces.find(c => c.id === scene.id).isScene, true);
+    assert.equal(ces.find(c => c.id === ce.id).isScene, false);
+
+    // 复制显示的 ■ 条件块，删除保存后再原样粘回。
+    const entry = { type: 'ce', ce: ce.id };
+    await api('name', { kind: 'var', id: 1, name: '线索进度' });
+    await api('text', { at: entry, text: [
+      '#如果 变量 线索进度 = 1',
+      '#光源范围 主角 6.5 75',
+      '#气泡 主角：查到了第一处线索。',
+      '#否则',
+      '#等待 0.5',
+      '#结束',
+      '#如果 变量 线索进度 = 2',
+      '#光源范围 主角 5.5 65',
+      '#结束',
+    ].join('\n') });
+    const original = studio.project.readFresh('CommonEvents.json')[ce.id].list;
+    const script = (await api('ce?id=' + ce.id)).script.text;
+    assert.equal((await api('text', { at: entry, text: script })).unchanged, true);
+    const hash = script.replace(/■ 如果 变量 1「线索进度」/g, '#如果 变量 线索进度').replaceAll('■ 否则', '#否则').replaceAll('■ 条件结束', '#结束');
+    assert.equal((await api('text', { at: entry, text: hash })).unchanged, true);
+    const split = script.indexOf('■ 如果 变量 1「线索进度」 = 2');
+    assert(split > 0);
+    await api('text', { at: entry, text: script.slice(split) });
+    assert.deepEqual(studio.project.read('CommonEvents.json')[ce.id].list.filter(c => c.code === 111).map(c => c.parameters[3]), [2]);
+    await api('text', { at: entry, text: script });
+    assert.deepEqual(studio.project.read('CommonEvents.json')[ce.id].list, original);
+    // # 写法同样能放回已有的流程，读回仍用结构行。
+    await api('text', { at: entry, text: script.slice(split) });
+    await api('text', { at: entry, text: hash });
+    assert.deepEqual(studio.project.read('CommonEvents.json')[ce.id].list, original);
+    assert.equal((await api('ce?id=' + ce.id)).script.text, script);
+
+    const changedCondition = hash.replace('线索进度 = 1', '线索进度 = 3').replace('\n#否则', '');
+    await api('text', { at: entry, text: changedCondition });
+    const joined = studio.project.read('CommonEvents.json')[ce.id].list;
+    assert.deepEqual(joined.filter(c => c.code === 111).map(c => c.parameters[3]), [3, 2]);
+    assert(!joined.some(c => c.code === 411));
+    assert(joined.some(c => c.code === 230 && c.indent === 1));
+    await api('text', { at: entry, text: hash });
+    assert.deepEqual(studio.project.read('CommonEvents.json')[ce.id].list, original);
+
+    await api('text', { at: entry, text: script + '\n■ 如果 变量 1「线索进度」 = 3\n│ ■ 脚本：保护行\n■ 条件结束' }, 400);
+    assert.deepEqual(studio.project.read('CommonEvents.json')[ce.id].list, original);
+
+    const nested = [
+      '■ 如果 变量 线索进度 >= 1',
+      '■ 选项 调查 | 离开',
+      '■ 选了「调查」',
+      '#选项 开灯 | 保持安静',
+      '#选了「开灯」',
+      '#光源范围 主角 6.5 75',
+      '#选了「保持安静」',
+      '#等待 0.5',
+      '#选项结束',
+      '■ 选了「离开」',
+      '#等待 1',
+      '■ 按取消时',
+      '#等待 0.5',
+      '■ 选项结束',
+      '■ 条件结束',
+    ].join('\n');
+    await api('text', { at: entry, text: script + '\n' + nested });
+    const withChoices = studio.project.readFresh('CommonEvents.json')[ce.id].list;
+    assert.deepEqual(withChoices.slice(0, original.length - 1), original.slice(0, -1));
+    const choices = withChoices.filter(c => c.code === 102);
+    assert.deepEqual(choices.map(c => [c.indent, c.parameters[0], c.parameters[1]]), [
+      [1, ['调查', '离开'], -2],
+      [2, ['开灯', '保持安静'], 1],
+    ]);
+    assert(withChoices.some(c => c.code === 403 && c.indent === 1));
+    const nestedDisplay = (await api('ce?id=' + ce.id)).script.text;
+    const aliases = nestedDisplay.replace(/■\s*(如果|否则|条件结束|选了|按取消时|选项结束)/g, '#$1');
+    assert.equal((await api('text', { at: entry, text: aliases })).unchanged, true);
+    const copied = nestedDisplay.slice(nestedDisplay.lastIndexOf('\n■ 如果'));
+    await api('text', { at: entry, text: script });
+    await api('text', { at: entry, text: script + copied });
+    assert.deepEqual(studio.project.read('CommonEvents.json')[ce.id].list, withChoices);
+
+    const other = await api('ce/create', { name: '井号和简写选项' });
+    const more = { type: 'ce', ce: other.id };
+    await api('text', { at: more, text: nested.replace(/^■ /gm, '#') + '\n#选项 同意 | 拒绝\n#1 #等待 1\n#2 #等待 0.5' });
+    const fromHash = studio.project.read('CommonEvents.json')[other.id].list;
+    assert.deepEqual(fromHash.slice(0, withChoices.length - original.length), withChoices.slice(original.length - 1, -1));
+    assert.deepEqual(fromHash.filter(c => c.code === 102).at(-1).parameters[0], ['同意', '拒绝']);
+
     const checked = await api('check');
     assert.equal(checked.count, 0);
   } finally {
@@ -156,7 +247,7 @@ async function test() {
   }
 }
 
-test().then(() => console.log('地图图层命名、#图层备注名编译、内置预览配音与行定位元数据测试全部通过')).catch(error => {
+test().then(() => console.log('地图图层、预览配音、公共事件分类及条件和选项的两种写法通过')).catch(error => {
   console.error(error);
   process.exit(1);
 });

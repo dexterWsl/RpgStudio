@@ -7,6 +7,7 @@ const Maps = require('../core/maps.js');
 const Games = require('../core/games.js');
 const Layouts = require('../core/map-layouts.js');
 const Effects = require('../core/map-effects.js');
+const { KEY: OPENING } = require('../core/opening.js');
 const Enemies = require('../core/map-enemies.js');
 const marks = require('../core/marks.js');
 module.exports = function (ctx) {
@@ -116,6 +117,7 @@ module.exports = function (ctx) {
     }
     const system = project.sys();
     if (Number(system.startMapId) === id) add(system, 'startX', 'startY', 'System.json', sys => sys, () => '游戏起点');
+    if (system[OPENING]?.handoff?.map === id) add(system[OPENING].handoff, 'x', 'y', 'System.json', sys => sys[OPENING]?.handoff, () => '开场后玩家接管位置');
     for (const [key, label] of [['boat', '小船'], ['ship', '大船'], ['airship', '飞艇']]) {
       if (Number(system[key]?.startMapId) === id) add(system[key], 'startX', 'startY', 'System.json', sys => sys[key], () => label + '起点');
     }
@@ -364,6 +366,7 @@ module.exports = function (ctx) {
       const mf = project.mapFile(id);
       need(!project.mapList().some(x => x.parentId === id), '这张地图下面还有子地图，先删掉或挪走它们');
       need(Number(project.sys().startMapId) !== id, '这是游戏开始时所在的地图，不能删');
+      need(project.sys()[OPENING]?.handoff?.map !== id, '这张地图是开场后玩家接管的位置，请先在「游戏开场」换位置');
       T.store.edit(['MapInfos.json', mf], docs => {
         need(docs['MapInfos.json'][id], '地图 ' + id + ' 不存在');
         docs['MapInfos.json'][id] = null;

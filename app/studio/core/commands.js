@@ -38,6 +38,7 @@ const choicecond = require('./choicecond.js');
 const { immunitySteps } = require('./encounter-commands.js');
 const { readShop } = require('./shop.js');
 const stage = require('./stage.js');
+const { variableInput } = require('./popup.js');
 const { readLayerNames } = require('./map-effects.js');
 const { isSettlement } = require('./settlements.js');
 const { questsOf, QUEST_STATES, readQuestInstruction } = require('./quests.js');
@@ -202,7 +203,10 @@ function createDescriber(project, opts = {}) {
       case 118: return `标签「${p[0]}」`;
       case 119: return `跳到标签「${p[0]}」`;
       case 121: return `${range('switch', p[0], p[1])} → ${p[2] === 0 ? '开' : '关'}`;
-      case 122: return `${range('var', p[0], p[1])} ${VAR_OPS[p[2]] || '='} ${operand(p[3], p[4], p[5])}`;
+      case 122: {
+        const key = variableInput(c);
+        return key ? `${L('var', p[0])} = @${key}` : `${range('var', p[0], p[1])} ${VAR_OPS[p[2]] || '='} ${operand(p[3], p[4], p[5])}`;
+      }
       case 123: return `独立开关 ${p[0]} → ${p[1] === 0 ? '开' : '关'}`;
       case 124: return p[0] === 0 ? `计时器开始（${Math.floor(p[1] / 60)}分${p[1] % 60}秒）` : '计时器停止';
       case 125: return `金钱 ${p[0] === 0 ? '+' : '−'} ${operand(p[1], p[2])}`;
@@ -319,6 +323,9 @@ function createDescriber(project, opts = {}) {
     if (!pc) return '';
     const a = pc.args, s = k => String(a[k] == null ? '' : a[k]);
     switch (pc.cmd) {
+      case 'popup': return '弹窗输入「' + s('prompt') + '」';
+      case 'popupName': return (Number(a.actor) ? L('actor', Number(a.actor)) : '主角') + '改名为 @' + s('key');
+      case 'openingGuard': return '仅在开始新游戏时继续';
       case 'float': return `飘字（${s('who') || '主角'}）：${short(s('text'), 40)}`;
       case 'speech': return `文字气泡（${s('who') || '本事件'}）：${short(s('text'), 40)}`;
       case 'act': return `动作：${s('who')} ${s('steps')}${s('wait') === 'false' ? '（不等）' : ''}`;

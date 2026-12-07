@@ -21,8 +21,8 @@ const marks = require('./marks.js');
 const { VOICE_PREFIX, validName, voiceBefore } = require('./audio-cues.js');
 
 const PLUGIN = 'RpgStudio_Stage';
-const VERSION = 23;
-const DESCRIPTION = 'rpgStudio 演出：配音、场景音乐、光源、飘字、动作和选项条件';
+const VERSION = 24;
+const DESCRIPTION = 'rpgStudio 演出：配音、场景音乐、光源、动作、弹窗和选项条件';
 const ENTRY = { name: PLUGIN, status: true, description: DESCRIPTION, parameters: {} };
 const PLUGIN_FILE = `js/plugins/${PLUGIN}.js`;
 const KEY = 'rpgStudioStage';
@@ -39,6 +39,9 @@ const COMMANDS = {
   act: { text: '动作', args: [['who', '谁'], ['steps', '步骤'], ['wait', '等做完']] },
   as: { text: '扮演', args: [['who', '谁'], ['sheet', '行走图'], ['index', '编号']] },
   transfer: { text: '传送', args: [['who', '谁'], ['map', '地图'], ['x', 'X'], ['y', 'Y'], ['dir', '朝向'], ['steps', '到了以后']] },
+  popup: { text: '文字输入弹窗', args: [['prompt', '提示'], ['key', '输入名称'], ['fallback', '默认值']] },
+  popupName: { text: '用弹窗输入改名', args: [['actor', '角色（0 为主角）'], ['key', '输入名称']] },
+  openingGuard: { text: '仅在开始新游戏时继续', args: [] },
 };
 
 // 步骤（#动作 后面的那些词）→ 移动路线指令编号（Game_Character.ROUTE_*）
@@ -225,6 +228,27 @@ const pluginSource = () => `//==================================================
  * @text 到了以后
  * @desc 到了以后做的动作（跟「动作」的步骤一样）
  * @default
+ *
+ * @command popup
+ * @text 文字输入弹窗
+ * @arg prompt
+ * @text 提示
+ * @arg key
+ * @text 输入名称
+ * @arg fallback
+ * @text 默认值
+ *
+ * @command popupName
+ * @text 用弹窗输入改名
+ * @arg actor
+ * @text 角色（0 为主角）
+ * @type number
+ * @default 0
+ * @arg key
+ * @text 输入名称
+ *
+ * @command openingGuard
+ * @text 仅在开始新游戏时继续
  */
 (() => {
   const NAME = "${PLUGIN}";
@@ -595,8 +619,77 @@ const pluginSource = () => `//==================================================
     return { map: $gameMap.mapId(), x: p.x, y: p.y, d: p.direction(), diagonal: p._rsDiagonal || 0, as: p._rsAs || null, followers: p.followers().isVisible(),
       transparent: p.isTransparent(), speed: p.moveSpeed(), through: !!p._through };
   }
+  let popupWindow = null;
+  function showPopup(interp, args) {
+    if (popupWindow) return;
+    const dialog = document.createElement("dialog");
+    dialog.setAttribute("aria-label", args.prompt);
+    dialog.style.cssText = "position:fixed;z-index:10000;max-width:min(90vw,420px);width:100%;color:#eef3ff;background:#192230;border:1px solid #607897;border-radius:10px;padding:20px;box-sizing:border-box";
+    const form = document.createElement("form");
+    const label = document.createElement("label");
+    const input = document.createElement("input");
+    input.type = "text";
+    input.maxLength = 120;
+    input.value = args.fallback || "";
+    input.style.cssText = "display:block;width:100%;box-sizing:border-box;margin:12px 0;padding:10px;font:inherit";
+    label.textContent = args.prompt;
+    label.append(input);
+    const confirm = document.createElement("button");
+    confirm.type = "submit";
+    confirm.textContent = "确定";
+    form.append(label, confirm);
+    const finish = value => {
+      if (popupWindow?.dialog !== dialog) return;
+      delete interp._rsPopupPending;
+      if (value !== null) {
+        const values = interp._rsPopupValues || (interp._rsPopupValues = {});
+        values["@" + args.key] = value.trim();
+      }
+      popupWindow = null;
+      dialog.close();
+      dialog.remove();
+      Input.clear();
+      TouchInput.clear();
+    };
+    if (args.fallback) {
+      const useDefault = document.createElement("button");
+      useDefault.type = "button";
+      useDefault.textContent = "使用默认";
+      useDefault.style.marginLeft = "8px";
+      useDefault.onclick = () => finish(args.fallback);
+      form.append(useDefault);
+    }
+    let composing = false;
+    input.addEventListener("compositionstart", () => { composing = true; });
+    input.addEventListener("compositionend", () => { composing = false; });
+    dialog.oncancel = e => e.preventDefault();
+    for (const event of ["keydown", "keyup", "mousedown", "mouseup", "touchstart", "touchend", "touchmove", "wheel"]) {
+      dialog.addEventListener(event, e => e.stopPropagation());
+    }
+    form.onsubmit = e => { e.preventDefault(); if (!composing) finish(input.value); };
+    dialog.append(form);
+    document.body.append(dialog);
+    popupWindow = { dialog, scene: SceneManager._scene, finish };
+    Input.clear();
+    TouchInput.clear();
+    dialog.showModal();
+    input.focus();
+    input.select();
+    interp._rsPopupPending = args;
+    interp.setWaitMode("rpgStudioPopup");
+  }
+  Game_Interpreter.prototype.rpgStudioPopupValue = function(key) {
+    return this._rsPopupValues?.["@" + key] ?? "";
+  };
+  const _terminatePopupScene = Scene_Base.prototype.terminate;
+  Scene_Base.prototype.terminate = function() {
+    if (popupWindow?.scene === this) popupWindow.finish(null);
+    return _terminatePopupScene.call(this);
+  };
   const _setup = Game_Interpreter.prototype.setup;
   Game_Interpreter.prototype.setup = function(list, eventId) {
+    this._rsPopupValues = null;
+    this._rsPopupPending = null;
     _setup.call(this, list, eventId);
     this._rsScene = isSceneList(list);
     this._rsSnap = this._rsScene && $gamePlayer ? snapshot() : null;
@@ -760,6 +853,10 @@ const pluginSource = () => `//==================================================
   // 传送带的「到了以后」：传送完再动
   const _updateWaitMode = Game_Interpreter.prototype.updateWaitMode;
   Game_Interpreter.prototype.updateWaitMode = function() {
+    if (this._waitMode === "rpgStudioPopup" && this._rsPopupPending) {
+      if (!popupWindow) showPopup(this, this._rsPopupPending);
+      return true;
+    }
     if (_updateWaitMode.call(this)) return true;
     if (this._rsThen) { const steps = this._rsThen; this._rsThen = ""; act(this, "主角", steps, true); return this._waitMode === "route"; }
     return false;
@@ -770,11 +867,17 @@ const pluginSource = () => `//==================================================
     _playerRefresh.call(this);
     if (this._rsAs) this.setImage(this._rsAs.sheet, this._rsAs.index);
   };
+  const _setupNewGame = DataManager.setupNewGame;
+  DataManager.setupNewGame = function() {
+    _setupNewGame.call(this);
+    $gameTemp._rsOpeningPending = !!$dataSystem.rpgStudioOpening;
+  };
   // 换地图：清掉飘字；要等传送过去才换的样子在这时候换上（performTransfer 里会 refresh）
   const _performTransfer = Game_Player.prototype.performTransfer;
   Game_Player.prototype.performTransfer = function() {
     let L = null;
     if (this.isTransferring()) {
+      if ($gameTemp?._rsOpeningPending && this.newMapId() !== $dataSystem.startMapId) $gameTemp._rsOpeningPending = false;
       if ($gameTemp) $gameTemp._rsFloats = [];
       L = this._rsAsNext;
       if (L) { this._rsAsNext = null; this._rsAs = L.as; if (L.followers) this.showFollowers(); else this.hideFollowers(); }
@@ -898,6 +1001,17 @@ const pluginSource = () => `//==================================================
     else if (cmd === "light" && !$gameParty.inBattle()) $gameMap.rpgStudioSetLight?.(a.target, yes(a.on));
     else if (cmd === "lightRange" && !$gameParty.inBattle()) $gameMap.rpgStudioSetLightRange?.(a.target, Number(a.radius), Number(a.angle));
     else if (cmd === "tileLayer") setTileLayer(Number(a.layer), yes(a.show));
+    else if (cmd === "popup") {
+      interp._rsPopupPending = a;
+      interp.setWaitMode("rpgStudioPopup");
+    } else if (cmd === "popupName") {
+      const actor = Number(a.actor) ? $gameActors.actor(Number(a.actor)) : $gameParty.leader();
+      const value = interp.rpgStudioPopupValue(a.key);
+      if (actor && value) actor.setName(value);
+    } else if (cmd === "openingGuard") {
+      if (!$gameTemp._rsOpeningPending) interp.command115();
+      $gameTemp._rsOpeningPending = false;
+    }
   };
   if (MZ) for (const cmd of ${JSON.stringify(Object.keys(COMMANDS))}) PluginManager.registerCommand(NAME, cmd, function(a) { run(this, cmd, a); });
   // MV：插件指令是一行字「RpgStudio_Stage float {...}」

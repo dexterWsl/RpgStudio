@@ -1,18 +1,30 @@
 'use strict';
 // 启动：绑定顶栏 / 左栏，然后读工程、画页面
 // ---------- 启动 ----------
-$$('.nav-browser-tabs button').forEach(b => b.onclick = () => chooseNavTab(b.dataset.tab));
+$$('#navlinks [data-tab]').forEach(b => b.onclick = () => chooseNavTab(b.dataset.tab));
 $('#navq').addEventListener('input', drawNav);
 $('#newMapTop').onclick = () => newMapDialog(0);
 $('#newMapTemplate').onclick = () => newMapDialog(0, true);
 $('#newCe').onclick = newCeDialog;
+for (const [id, action] of [
+  ['newMapQuick', () => newMapDialog(0)],
+  ['newSceneBtn', () => sceneDialog({})],
+  ['newCeQuick', newCeDialog],
+]) {
+  $('#' + id).onclick = () => { $('#createMenu').open = false; action(); };
+}
 $('#setBtn').onclick = settingsDialog;
 $('#navToggle').onclick = () => setNavOpen(!document.body.classList.contains('navopen'));
+$('#navClose').onclick = () => { setNavOpen(false); $('#navToggle').focus(); };
 document.addEventListener('click', e => {
   if (document.body.classList.contains('navopen') && !e.target.closest('#nav, #navToggle')) setNavOpen(false);
+  $$('header .top-menu[open]').forEach(menu => { if (!menu.contains(e.target)) menu.open = false; });
 });
 document.addEventListener('keydown', e => {
-  if (e.key !== 'Escape' || $('#dlg').open || !document.body.classList.contains('navopen')) return;
+  if (e.key !== 'Escape' || $('#dlg').open) return;
+  const menu = $('header .top-menu[open]');
+  if (menu) { menu.open = false; $('summary', menu).focus(); return; }
+  if (!document.body.classList.contains('navopen')) return;
   setNavOpen(false);
   $('#navToggle').focus();
 });

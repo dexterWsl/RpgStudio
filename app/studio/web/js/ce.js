@@ -2,14 +2,16 @@
 // 公共事件：阅读 / 改台词、改名和触发、新建
 // ---------- 公共事件 ----------
 async function viewCe(main, id) {
-  if (S.tab !== 'ces') { S.tab = 'ces'; remember(); drawNav(); }
   main.innerHTML = '<div class="loading">正在读取公共事件…</div>';
   const c = await api('ce?id=' + id);
   if (c.isSettlement) { location.replace('#/settlements/' + id); return; }
+  if (c.isScene) markNavLinks({ name: 'scenes' });
+  else if (S.tab !== 'ces') setTab('ces');
+  const kind = c.isScene ? '场景' : '公共事件';
   const callers = capped(c.calledFrom.map(x => `<a class="rowlink" href="${hrefOf(x.at)}"><span>${esc(x.where)}</span><span class="r">第 ${x.line + 1} 条</span></a>`), 6);
   main.innerHTML = `<div class="page">
-    <div class="crumbs"><span>公共事件</span></div>
-    <div class="titlebar"><h1><span class="id num">公共事件 ${c.id}</span>${esc(c.name || '（未命名）')}</h1>${c.isScene ? '<a class="tag acc" href="#/scenes">场景</a>' : ''}${c.hint ? `<span class="hint">${esc(c.hint)}</span>` : ''}<span class="sp"></span>
+    <div class="crumbs">${c.isScene ? '<a href="#/scenes">场景</a>' : '<span>公共事件</span>'}</div>
+    <div class="titlebar"><h1><span class="id num">${kind} ${c.id}</span>${esc(c.name || '（未命名）')}</h1>${c.hint ? `<span class="hint">${esc(c.hint)}</span>` : ''}<span class="sp"></span>
       ${c.isScene ? '<button class="small" id="cePlace">放到地图</button>' : ''}<button class="small" id="ceSet">改名和触发</button>${moreMenu([{ id: 'ceRecall', label: '加进回想房' }, { id: 'ceScene', label: c.isScene ? '移出场景库（内容不动）' : '加进场景库' }])}</div>
     <div class="card when2">
       <div class="wl"><span class="wk">开始</span><span class="wv">${linkify(c.triggerText)}</span></div>
@@ -22,7 +24,7 @@ async function viewCe(main, id) {
   bindMenu(main);
   $('#ceRecall').onclick = () => recallAddDialog([{ type: 'ce', ce: id }]);
   $('#ceScene').onclick = async () => {
-    try { await api('scene/mark', { id, on: !c.isScene }); toast(c.isScene ? '已移出场景库' : '已加进场景库'); render(); } catch (e) { toast(e.message, true); }
+    try { await api('scene/mark', { id, on: !c.isScene }); await refreshMaps(); toast(c.isScene ? '已移出场景库' : '已加进场景库'); render(); } catch (e) { toast(e.message, true); }
   };
   if ($('#cePlace')) $('#cePlace').onclick = () => { PW.placing = { id, name: c.name }; toast(progAxis() ? '选好哪一天，再点地图上的空格子' : '点地图上的空格子放这个场景'); location.hash = '#/progress'; };
   if ($('#toCallers')) $('#toCallers').onclick = () => $('#ceCallers').scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -32,7 +34,7 @@ async function viewCe(main, id) {
 
 async function ceDialog(c) {
   const sw = await lookup('switch');
-  const r = await openDialog(`<header><h3>公共事件 ${c.id}</h3></header>
+  const r = await openDialog(`<header><h3>${c.isScene ? '场景' : '公共事件'} ${c.id}</h3></header>
     <div class="dbody"><div class="fgrid">
       <label for="ce_n">名字</label><input id="ce_n" maxlength="40" value="${esc(c.name)}">
       <label for="ce_t">触发</label><select id="ce_t">${['无（只能被调用）', '自动执行', '并行处理'].map((t, i) => `<option value="${i}" ${c.trigger === i ? 'selected' : ''}>${t}</option>`).join('')}</select>

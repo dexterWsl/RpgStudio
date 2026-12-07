@@ -35,6 +35,8 @@
 
 // 能放进编辑框的指令：台词、图片、等待、开关变量物品、传送，还有演出（淡入淡出、音乐音效、色调、震动、气泡）
 const EDITABLE = new Set([101, 401, 231, 235, 230, 121, 122, 126, 201, 221, 222, 223, 225, 241, 242, 245, 246, 250, 213, 117, 211, 322, 214, 123, 354, 204, 224, 236]);
+const popup = require('./popup.js');
+const { CHOICE_HEAD: HEAD_RE, CHOICE_BRANCH: CHOICE_RE, CHOICE_CANCEL, CHOICE_END, CHOICE_MARK, stripBar, structuredChoice } = require('./flow-syntax.js');
 // 演出插件（#飘字 #动作）的插件指令，连同后面「谁 = …」那几行续行，也能放进编辑框
 const { isStageCmd } = require('./stage.js');
 const { BGM_LINE, formatVoice, splitVoice, voiceBefore, voiceCommand } = require('./audio-cues.js');
@@ -64,7 +66,6 @@ const OPS = ['=', '+', '-', '*', '/', '%'];
 const KEEP = '#原样 ';
 const ANCHOR = '■';
 const BAR = '│ ';
-const stripBar = line => line.replace(/^(?:│ ?)+/, '');
 const oneLine = s => String(s == null ? '' : s).replace(/\s*[\r\n]+\s*/g, ' ').slice(0, 100);
 // 结构指令的续行：脚本、插件参数、注释、移动路线、商店、滚动文字
 const CONT = new Set([405, 408, 505, 605, 655, 657]);
@@ -79,8 +80,6 @@ const choiceHead = labels => {
   const body = s.length > 160 ? s.slice(0, 160) + '…' : s;
   return '#选项' + (body ? ' ' + body : '');
 };
-const HEAD_RE = /^(?:■\s*选项(?:$|（|：)|[#＃]\s*选项(?:$|[\s:：]))/;
-const CHOICE_RE = /^■\s*选了「([^\n]*)」$/;
 const MAX_CHOICES = 6;   // RPG Maker 的「显示选项」最多 6 个
 
 // ---------- 图片规则（每个游戏不一样，由配置 profile 决定） ----------
@@ -160,14 +159,141 @@ const sameCmds = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 // 条件块：#如果 / #条件 … #结束 / #条件结束（#否则 / #不然 分段）
 const RE_IF_HEAD = /^[#＃]\s*(?:如果|条件)[\s:：]*(.+)$/;
 const RE_IF_END = /^[#＃]\s*(?:结束|条件结束|结束条件|endif)\s*$/i;
+const RE_IF_ELSE = /^[#＃]\s*(?:否则|不然)\s*$/;
+const ANCHOR_IF = /^■\s*如果\s+(.+)$/;
+const ANCHOR_ELSE = /^■\s*否则$/;
+const ANCHOR_END = /^■\s*条件结束$/;
+
+function controlBlocks(text, gameCondition) {
+  const lines = String(text || '').replace(/\r/g, '').split('\n');
+  const shown = lines.map(line => stripBar(line).trim());
+  const blocks = [], open = [];
+  let shop = false;
+  shown.forEach((line, i) => {
+    if (shop) { if (shopEnd.test(line)) shop = false; return; }
+    if (shopStart.test(line)) { shop = true; return; }
+    const end = CHOICE_END.test(line) ? 'choice' : ANCHOR_END.test(line) || RE_IF_END.test(line) ? 'if' : '';
+    if (end) {
+      if (open.at(-1)?.kind === end) {
+        const block = open.pop();
+        const body = shown.slice(block.start, i + 1);
+        blocks.push({ ...block, end: i, text: body.join('\n'), contents: body.slice(1).join('\n'), body });
+      }
+    } else if (ANCHOR_ELSE.test(line) || RE_IF_ELSE.test(line)) {
+      if (open.at(-1)?.kind === 'if') open.at(-1).otherwise = i;
+    } else if (structuredChoice(lines, i)) {
+      open.push({ kind: 'choice', start: i, head: line });
+    } else {
+      const anchor = ANCHOR_IF.exec(line);
+      const script = RE_IF_HEAD.exec(line);
+      if (anchor || script || gameCondition(line)) open.push({ kind: 'if', start: i, head: line, condition: (anchor || script)?.[1].trim(), script: !!script });
+    }
+  });
+  return { lines, blocks };
+}
+
+// # 写法只用于显示和输入。匹配到现有的条件块后，交回结构合并，保留分支里的原生数据。
+function bindExistingConditions(al, text, gameCondition) {
+  const branches = [];
+  if (!al.conditions.size || !/^(?:│ ?)*\s*[#＃]\s*(?:如果|条件|否则|不然|结束|endif)/im.test(text)) return { text, branches };
+  const expected = controlBlocks(al.text, gameCondition).blocks.filter(b => al.conditions.has(b.start));
+  const current = controlBlocks(text, gameCondition);
+  const { lines } = current;
+  const blocks = current.blocks.filter(b => b.kind === 'if');
+  const matched = new Map(), used = new Set();
+  for (const key of ['text', 'head', 'contents']) {
+    for (const old of expected) {
+      if (matched.has(old)) continue;
+      const next = blocks.find(b => !used.has(b) && (b[key] === old[key] ||
+        (key === 'head' && b.condition === al.conditions.get(old.start).source)));
+      if (next) { matched.set(old, next); used.add(next); }
+    }
+  }
+  // 条件的表达式也可以编辑。已有位置和新块数量一一对应时，沿用原分支。
+  const edited = expected.filter(old => !matched.has(old));
+  const unmatched = blocks.filter(b => b.script && !used.has(b));
+  if (edited.length === unmatched.length) edited.forEach((old, i) => matched.set(old, unmatched[i]));
+  const write = (i, content) => {
+    const bars = /^(?:│ ?)*/.exec(lines[i])[0];
+    lines[i] = bars + content;
+  };
+  for (const [old, block] of matched) {
+    if (!block.script && !RE_IF_END.test(stripBar(lines[block.end]).trim()) &&
+      !(block.otherwise != null && RE_IF_ELSE.test(stripBar(lines[block.otherwise]).trim()))) continue;
+    const source = al.conditions.get(old.start);
+    write(block.start, block.condition === source.source ? old.head : '■ 如果 ' + block.condition);
+    if (block.otherwise != null) write(block.otherwise, '■ 否则');
+    write(block.end, '■ 条件结束');
+    if (!!source.otherwise !== (block.otherwise != null)) {
+      branches.push({ ...source, hasElse: block.otherwise != null });
+    }
+  }
+  return { text: lines.join('\n'), branches };
+}
+
+function nativeChoiceMarkers(text) {
+  return String(text || '').replace(/\r/g, '').split('\n').map(raw => {
+    const marker = stripBar(raw).trim();
+    if (!/^[#＃]/.test(marker) || !CHOICE_MARK(marker)) return raw;
+    return /^(?:│ ?)*/.exec(raw)[0] + '■ ' + marker.replace(/^[#＃]\s*/, '');
+  }).join('\n');
+}
+
+function changeConditionBranches(list, branches) {
+  const next = list.slice();
+  const edits = branches.map(({ otherwise, end, hasElse }) => hasElse
+    ? { start: end.head, remove: 0, add: [
+      { code: 411, indent: end.indent, parameters: [] },
+      { code: 0, indent: end.indent + 1, parameters: [] },
+    ] }
+    : { start: otherwise.start, remove: otherwise.end - otherwise.start + 1, add: [] });
+  for (const e of edits.sort((a, b) => b.start - a.start)) next.splice(e.start, e.remove, ...e.add);
+  return next;
+}
+
+// 新粘贴的块交给同一套脚本编译。已有的块仍走原指令的无损合并。
+function pastedControls(original, text, gameCondition) {
+  const before = controlBlocks(original, gameCondition).blocks;
+  const { lines, blocks } = controlBlocks(text, gameCondition);
+  if (blocks.length <= before.length) return null;
+  const remaining = new Set(before), retained = new Set();
+  for (const key of ['text', 'head']) {
+    for (const previous of remaining) {
+      const match = blocks.find(b => !retained.has(b) && b.kind === previous.kind && b[key] === previous[key]);
+      if (match) { retained.add(match); remaining.delete(previous); }
+    }
+  }
+  if (remaining.size) return null;
+  const retainedHeads = new Set([...retained].map(b => b.start));
+  let changed = false;
+  const toScript = line => {
+    if (!line.startsWith(ANCHOR)) return '';
+    if (ANCHOR_IF.test(line)) return '#如果 ' + ANCHOR_IF.exec(line)[1];
+    if (ANCHOR_ELSE.test(line)) return '#否则';
+    if (ANCHOR_END.test(line)) return '#结束';
+    if (HEAD_RE.test(line)) return '#选项';
+    return CHOICE_MARK(line) ? line.replace(/^■\s*/, '#') : '';
+  };
+  for (const b of blocks) {
+    const protectedLine = (line, i) => retainedHeads.has(b.start + i) || line.startsWith(KEEP.trim()) ||
+      (line.startsWith(ANCHOR) && !toScript(line));
+    if (b.body.some(protectedLine)) continue;
+    b.body.forEach((line, i) => {
+      const normalized = toScript(line);
+      if (normalized) { lines[b.start + i] = normalized; changed = true; }
+    });
+  }
+  return changed ? lines.join('\n') : null;
+}
 
 // 编辑框文字 → 片段（只看结构，不解析内容）
 function segmentText(text, gameCondition = () => false) {
   const segs = [];
   let cur = null;
-  let flow = null;        // 正在收集的 #如果 块：整块当成一个片段
+  let flow = null;        // 条件和带结尾的选项作为一个片段编译
   let shop = null;
-  for (const line of String(text || '').replace(/\r/g, '').split('\n')) {
+  const lines = String(text || '').replace(/\r/g, '').split('\n');
+  for (const [i, line] of lines.entries()) {
     const t = line.trim();
     if (!t) continue;
     if (shop) { shop.text += '\n' + t; if (shopEnd.test(t)) shop = null; continue; }
@@ -176,13 +302,19 @@ function segmentText(text, gameCondition = () => false) {
       else segs.push(cur = shop = { kind: 'mark', text: t });
       continue;
     }
+    const close = CHOICE_END.test(t) || RE_IF_END.test(t);
+    const head = !close && (structuredChoice(lines, i) ? 'choice' : RE_IF_HEAD.test(t) || gameCondition(t) ? 'flow' : '');
     if (flow) {
       flow.text += '\n' + t;
-      if (RE_IF_END.test(t)) { if (--flow.depth === 0) flow = null; }
-      else if ((RE_IF_HEAD.test(t) || gameCondition(t))) flow.depth += 1;
+      if (close) { if (--flow.depth === 0) flow = null; }
+      else if (head) flow.depth += 1;
       continue;
     }
-    if (!RE_IF_END.test(t) && (RE_IF_HEAD.test(t) || gameCondition(t))) { segs.push(cur = flow = { kind: 'flow', text: t, depth: 1 }); continue; }
+    if (cur && popup.HEAD.test(cur.text) && !cur.text.includes('\n') && popup.aliasOf(t)) {
+      cur.text += '\n' + t;
+      continue;
+    }
+    if (head) { segs.push(cur = flow = { kind: head, text: t, depth: 1 }); continue; }
     if (/^[＋+]/.test(t)) {
       const content = line.replace(/^\s*[＋+]/, '');
       if (cur && cur.kind === 'say') { cur.lines.push(content); cur.text += '\n＋' + content; continue; }
@@ -245,7 +377,7 @@ function createMerger(ctx) {
   const OTHER_KIND = { 231: 'pic', 235: 'clear', 355: 'clear', 230: 'wait', 121: 'switch', 122: 'var', 126: 'item', 201: 'transfer',
     221: 'fade', 222: 'fade', 223: 'tint', 225: 'shake', 241: 'bgm', 242: 'bgm', 245: 'bgs', 246: 'bgs', 250: 'se', 213: 'balloon', 117: 'call', 211: 'transparent', 322: 'look', 214: 'erase', 123: 'selfsw', 354: 'title',
     204: 'camera', 224: 'flash', 236: 'weather' };
-  const STAGING = new Set(['fade', 'tint', 'shake', 'bgm', 'sceneBgm', 'bgs', 'se', 'balloon', 'caption', 'call', 'settlement', 'transparent', 'look', 'erase', 'selfsw', 'title', 'camera', 'flash', 'weather', 'mapLight', 'mapLightRange', 'mapTileLayer', 'float', 'speech', 'act', 'plugin', 'gameplay', 'layeredCue']);
+  const STAGING = new Set(['fade', 'tint', 'shake', 'bgm', 'sceneBgm', 'bgs', 'se', 'balloon', 'caption', 'call', 'settlement', 'transparent', 'look', 'erase', 'selfsw', 'title', 'camera', 'flash', 'weather', 'mapLight', 'mapLightRange', 'mapTileLayer', 'float', 'speech', 'act', 'plugin', 'gameplay', 'layeredCue', 'popup', 'popupVar', 'popupName']);
 
   // 一条非台词指令在编辑框里的那一行；确认「这一行再解析回去」能得到同样的核心内容，否则写成 #原样
   function otherLine(c) {
@@ -500,6 +632,9 @@ function createMerger(ctx) {
         continue;
       }
       if (seg.kind === 'choice' || seg.kind === 'flow') {
+        if (seg.text.split('\n').some(line => line.startsWith(KEEP.trim()))) {
+          throw new Error('「#原样」需要保留它原来的事件指令，不能作为新分支块的内容');
+        }
         const items = ctx.parseScript(seg.text, { mapId: opts.mapId || 0 });
         const want = seg.kind === 'flow' ? 'if' : 'choice';
         if (items.length !== 1 || items[0].type !== want) {
@@ -640,6 +775,16 @@ function createMerger(ctx) {
       else reason = reason || '结构不规则（中间有多余的结束标记）';
     }
     const anchors = els.filter(e => e.type === 'anchor');
+    const conditionHeads = new Map(), conditions = new Map(), openConditions = [];
+    for (const e of anchors) {
+      if (e.code === 111) openConditions.push({ head: e });
+      else if (e.code === 411 && openConditions.length) openConditions.at(-1).otherwise = e;
+      else if (e.code === 412 && openConditions.length) {
+        const { head, otherwise } = openConditions.pop();
+        const source = head.indent === e.indent && (!otherwise || otherwise.indent === e.indent) && ctx.condSrc(list[head.head].parameters);
+        if (source) conditionHeads.set(head, { source, otherwise, end: e });
+      }
+    }
     const bar = ind => BAR.repeat(Math.max(0, (ind || 0) - base));
     const out = [];
     for (const r of regions) {
@@ -648,9 +793,12 @@ function createMerger(ctx) {
         if (!r.an.editable) reason = reason || r.an.reason;
         for (const l of r.an.display.split('\n')) out.push(bar(r.run.indent) + l);
       }
-      if (r.next && r.next.type === 'anchor') out.push(bar(r.next.indent) + r.next.line);
+      if (r.next && r.next.type === 'anchor') {
+        if (conditionHeads.has(r.next)) conditions.set(out.length, conditionHeads.get(r.next));
+        out.push(bar(r.next.indent) + r.next.line);
+      }
     }
-    const al = { editable: !reason, reason, text: out.join('\n'), regions, anchors, base, single: !anchors.length };
+    const al = { editable: !reason, reason, text: out.join('\n'), conditions, regions, anchors, base, single: !anchors.length };
     if (al.editable) {
       // 自检：这份文字原样合并回去必须一字不差，否则只读
       try { if (!mergeList(list, al.text, { analysis: al }).unchanged) { al.editable = false; al.reason = '自检没通过'; } }
@@ -705,7 +853,7 @@ function createMerger(ctx) {
     // 条件结构行删掉时，告诉他在哪儿能拆（编辑框里删结构行是不行的：那一段原来的指令跟内容怎么对齐就说不清了）
     const condHint = x => {
       const l = x && x.line ? String(x.line) : '';
-      return /^[■#＃]\s*(如果|否则|条件结束|结束)/.test(l) ? '（条件分支是结构行，不能在这里删：在「规范」里点这个「如果」右边的「条件」按钮，清空后保存就是拆掉；或者到阅读视图点「条件」）' : '';
+      return /^[■#＃]\s*(如果|否则|条件结束|结束)/.test(l) ? '（复制条件请连同「如果」和「条件结束」整段粘贴；手写条件用「#如果 …」和「#结束」）' : '';
     };
     const wrong = (t, e) => new Error(t ? `${STRUCT}第 ${t.n} 行「${t.line}」` + (e ? `，这里应该是「${e.line}」` : /^■\s*(选项|按取消)/.test(t.line) ? '：这一行只能是「■ 选项…」「■ 按取消时」「■ 选项结束」' : '是多出来的（删选项时要把它下面套着的 ■ 行也一起删掉）') + pluginHint(t) + condHint(t) : '带 ■ / # 的结构行不能删除：少了「' + e.line + '」' + condHint(e));
 
@@ -916,10 +1064,10 @@ function createMerger(ctx) {
     const emitPart = k => {
       const t = parts[k].join('\n'), r = runOf[k];
       const pic = al.single ? undefined : picState(out);
-      if (r) out.push(...merge(list.slice(r.run.start, r.run.end + 1), t, { analysis: r.an, indent: r.run.indent, pic, nameMap, scene, mapId }).list);
+      if (r) out.push(...merge(list.slice(r.run.start, r.run.end + 1), t, { analysis: r.an, indent: r.run.indent, pic, nameMap, scene, mapId, autoClear: opts.autoClear }).list);
       else if (t.trim()) {
         if (afterHead) throw new Error('「#选项」下面不能直接写内容，要写在某个「■ 选了「…」」下面');
-        out.push(...merge([], t, { indent: ctxInd, pic, nameMap, scene, mapId }).list);
+        out.push(...merge([], t, { indent: ctxInd, pic, nameMap, scene, mapId, autoClear: opts.autoClear }).list);
       }
     };
     emitPart(0);
@@ -1071,9 +1219,23 @@ function createMerger(ctx) {
   // 整页合并：先按原逻辑来。编辑框里把整个条件块、或整段选项删掉时，先按这个意思改指令，再合并一次。
   // 缺的是别的结构行、或者文字别处有错，照旧报错。
   function mergeList(list, text, opts = {}) {
-    try { return _mergeList(list, text, opts); }
+    let al = opts.analysis || analyzeList(list, opts);
+    const { text: input, branches } = bindExistingConditions(al, nativeChoiceMarkers(text), gameCondition);
+    const base = branches.length ? changeConditionBranches(list, branches) : list;
+    if (base !== list) al = analyzeList(base, opts);
+    const edit = str => {
+      const result = _mergeList(base, str, { ...opts, analysis: al });
+      if (base !== list) result.unchanged = sameCmds(result.list, list);
+      return result;
+    };
+    try { return edit(input); }
     catch (e) {
-      let curL = list, curT = text, droppedConditions = 0, droppedChoices = 0;
+      const pasted = al.editable ? pastedControls(al.text, input, gameCondition) : null;
+      if (pasted != null) {
+        try { return edit(pasted); }
+        catch { /* 还原原有结构校验和拆除流程。 */ }
+      }
+      let curL = base, curT = input, droppedConditions = 0, droppedChoices = 0;
       for (const fn of [dropConditions, dropChoices]) {
         let fixed = null;
         try { fixed = fn(curL, curT, { ...opts, analysis: undefined }); } catch { fixed = null; }

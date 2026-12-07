@@ -26,8 +26,7 @@ async function render(o = {}) {
   // 没有能打开的游戏时只有「工程」页能用
   if (!S.project && r.name !== 'projects') { if (PROJ) { location.hash = '#/projects'; return; } }
   setNavOpen(false);
-  if (r.name === 'ce' && S.tab !== 'ces') setTab('ces');
-  if (r.name === 'event') revealMap(Number(r.a));
+  if (r.name === 'map' || r.name === 'event') revealMap(Number(r.a));
   markNavLinks(r);
   markNav(r);
   // 小人的侧栏只在小人库里有用，离开就关掉（引用侧栏照旧跟着走）
@@ -61,6 +60,7 @@ async function render(o = {}) {
     else if (r.name === 'tools') viewTools(main, r.a);
     else if (r.name === 'tilesets') await viewTilesets(main, r.a);
     else if (r.name === 'system') await viewSystem(main);
+    else if (r.name === 'opening') await viewOpening(main);
     else main.innerHTML = '<div class="page"><div class="empty">没有这个页面。<a href="#/">回到概览</a></div></div>';
   } catch (e) {
     main.innerHTML = `<div class="page"><div class="err">${esc(e.message)}</div><a href="#/">回到概览</a></div>`;
@@ -87,7 +87,6 @@ async function boot() {
   $('#nSw').textContent = P.switches; $('#nVar').textContent = P.variables;
   // 挂在别的工具里时（别的编辑器 / 云端），顶栏放回去的链接
   $('#hostLinks').innerHTML = (P.links || []).map(l => `<a class="tag" href="${esc(l.href)}">${esc(l.label)}</a>`).join('');
-  $('#newSceneBtn').onclick = () => sceneDialog({});
   $('#playTitle').onclick = () => { $('#playMenu').open = false; playGame({}); };
   $('#playNew').onclick = () => { $('#playMenu').open = false; playGame({ skipTitle: true }); };
   await Promise.all([loadMaps(), loadProgress()]);
@@ -118,19 +117,18 @@ function chooseNavTab(tab) {
   if (id) location.hash = '#/map/' + id;
 }
 function drawNav() {
-  $$('.nav-browser-tabs button').forEach(b => {
-    const active = b.dataset.tab === S.tab;
-    b.classList.toggle('on', active);
-    b.setAttribute('aria-pressed', String(active));
-  });
+  const ces = S.tab === 'ces';
+  $$('#navlinks [data-tab]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.tab === S.tab)));
   $$('[data-nav-actions]').forEach(row => row.classList.toggle('hidden', row.dataset.navActions !== S.tab));
+  $('#navBrowserTitle').textContent = ces ? '公共事件列表' : '地图列表';
+  $('#navBrowserHint').textContent = ces ? '多处共用的事件逻辑' : '';
   const filter = $('#navq');
-  filter.placeholder = S.tab === 'ces' ? '筛选公共事件' : '筛选地图';
+  filter.placeholder = ces ? '筛选公共事件' : '筛选地图';
   filter.setAttribute('aria-label', filter.placeholder);
   const q = filter.value.trim().toLowerCase();
   const box = $('#navlist');
-  if (S.tab === 'ces') {
-    const rows = (S.ces || []).filter(c => !q || (c.id + ' ' + c.name).toLowerCase().includes(q));
+  if (ces) {
+    const rows = (S.ces || []).filter(c => !c.isScene && !c.isSettlement && (!q || (c.id + ' ' + c.name).toLowerCase().includes(q)));
     box.innerHTML = `<div class="celist">${rows.map(c => `<a href="#/ce/${c.id}" data-ce="${c.id}" title="${esc(c.hint || c.triggerText || '')}">
       <span class="id num">${c.id}</span>${c.trigger ? `<span class="dot ${c.trigger === 1 ? 'auto' : 'par'}" title="${esc(c.triggerText)}"></span>` : ''}
       <span class="nm">${esc(c.name || '（未命名）')}</span><span class="ct faint num">${c.lines ? c.lines + ' 句' : ''}</span></a>`).join('')}</div>
@@ -168,15 +166,15 @@ function setNavOpen(open) {
   $('#navToggle').setAttribute('aria-expanded', String(open));
 }
 function markNavLinks(r) {
-  const key = r.name === 'names' ? r.a : r.name;
-  $$('#navlinks [data-k]').forEach(a => {
-    const on = a.dataset.k === key;
-    a.classList.toggle('on', on);
+  const key = r.name === 'names' ? r.a : r.name === 'event' ? 'map' : r.name;
+  $$('#navlinks [data-k]').forEach(entry => {
+    const on = entry.dataset.k === key;
+    entry.classList.toggle('on', on);
     if (on) {
-      a.setAttribute('aria-current', 'page');
-      const group = a.closest('details');
-      if (group) group.open = true;
-    } else a.removeAttribute('aria-current');
+      entry.setAttribute('aria-current', 'page');
+      const group = entry.closest('details');
+      if (group && r.name !== 'home') group.open = true;
+    } else entry.removeAttribute('aria-current');
   });
 }
 function markNav(r) {

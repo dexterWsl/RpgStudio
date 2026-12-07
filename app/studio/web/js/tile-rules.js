@@ -1,7 +1,17 @@
 'use strict';
 
+function tileWalkLabel(flag) {
+  if (flag & 0x10) return '上层装饰（☆）';
+  const blocked = flag & 0x0f;
+  if (!blocked) return '四向可走';
+  if (blocked === 0x0f) return '四向禁行';
+  const directions = ['下', '左', '右', '上'].filter((_, i) => !(blocked & (1 << i)));
+  return '可走方向 ' + directions.join('、');
+}
+
 async function editMapTileRules(editor, ids, point) {
   const v = await api('map/tile-rules?map=' + editor.id + '&ids=' + enc(ids.join(',')));
+  if (ME !== editor) return;
   const allFlags = v.cells.flatMap(cell => cell.flags);
   const common = values => values.every(value => value === values[0]) ? values[0] : null;
   const native = [
@@ -20,8 +30,9 @@ async function editMapTileRules(editor, ids, point) {
   const swim = common(v.cells.map(cell => JSON.stringify(cell.rule.swim || null)));
   let swimGraphic = swim == null ? undefined : JSON.parse(swim);
   const swimLabel = () => swimGraphic === undefined ? '各图块设置不同' : swimGraphic?.name ? swimGraphic.name + ' · ' + (swimGraphic.index + 1) : '默认行走图';
-  const title = ids.length === 1 ? tileLabel(ids[0]) : '已选 ' + ids.length + ' 个图块';
-  const result = await openDialog(`<header><h3>图块功能</h3><span class="dim">${esc(title)}</span></header>
+  const label = ids.length === 1 ? tileLabel(ids[0]) : '已选 ' + ids.length + ' 个图块';
+  const title = point ? `（${point.x}, ${point.y}） · ${FX.layerLabel(point.layer + 1, editor.layerNames)} · ${label}` : label;
+  const result = await openDialog(`<header><h3>图块属性</h3><span class="dim">${esc(title)}</span></header>
     <div class="dbody">
       <div class="fgrid">
         <label for="ruleWalk">步行通行</label><select id="ruleWalk">${settingOptions([[0, '四向可走'], [15, '四向禁行'], [16, '上层装饰（☆）'], ['directions', '分方向']], walkMode)}</select>
@@ -45,7 +56,7 @@ async function editMapTileRules(editor, ids, point) {
       <div role="alert" data-rule-error></div>
     </div>
     <footer>${point ? '<button type="button" data-rule-place="interaction">给这格添加交互</button><button type="button" data-rule-place="vehicle">放置载具</button>' : ''}
-      <span class="sp"></span><button type="button" data-x>取消</button><button type="button" class="primary" data-ok>保存图块功能</button>
+      <span class="sp"></span><button type="button" data-x>关闭</button><button type="button" class="primary" data-ok>保存图块属性</button>
     </footer>`, (d, done) => {
     const checked = new Set(), walkBox = $('#ruleWalk', d);
     const toggleDirections = () => $$('[data-rule-directions]', d).forEach(el => { el.hidden = walkBox.value !== 'directions'; });
@@ -103,7 +114,7 @@ async function editMapTileRules(editor, ids, point) {
     editor.tileset.flags = result.saved.flags;
     editor.tileset.tileRules = result.saved.rules;
     drawAllCells(); drawPalette();
-    toast('已保存图块功能');
+    toast('已保存图块属性');
   }
   if (result.action === 'interaction') await placeMapTemplate(editor.id, point, { kind: result.kind, stay: true });
   if (result.action === 'vehicle') await placeMapVehicle(editor.id, point);

@@ -65,7 +65,8 @@ module.exports = function (ctx) {
       id: c.id, name: String(c.name || ''), trigger: c.trigger || 0, switchId: c.switchId || 0,
       triggerText: c.trigger ? `${CE_TRIGGERS[c.trigger]}（${project.label('switch', c.switchId)}）` : '',
       lines: ctx.lineCount(c.list), commands: Math.max(0, (c.list || []).length - 1),
-      calls: (calls[c.id] || {}).total || 0, hint: hint('ce:' + c.id), isSettlement: isSettlement(c),
+      calls: (calls[c.id] || {}).total || 0, hint: hint('ce:' + c.id),
+      isScene: T.scenes.isMarked(c.list), isSettlement: isSettlement(c),
     }));
   }
 

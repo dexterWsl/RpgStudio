@@ -379,7 +379,7 @@ async function viewScenes(main) {
   const draw = q => {
     const list = data.scenes.filter(s => !q || (s.name + ' ' + s.first).toLowerCase().includes(q));
     $('#scGrid').innerHTML = list.map(s => `<div class="card sccard">
-      <div class="sc-h"><b>${esc(s.name)}</b><span class="faint num">公共事件 ${s.id}</span></div>
+      <div class="sc-h"><b>${esc(s.name)}</b><span class="faint num">场景 ${s.id}</span></div>
       <div class="sc-t">${s.first ? `<span class="dim">${esc(s.speaker || '旁白')}：</span>${esc(s.first)}` : '<span class="faint">还没有台词</span>'}</div>
       <div class="sc-meta faint">${s.lines} 句${s.pics.length ? ' · ' + s.pics.length + ' 张图' : ''}</div>
       ${s.pics.length ? `<div class="sc-pics">${s.pics.slice(0, 4).map(n => `<img loading="lazy" src="${img('pictures', n)}" alt="" onerror="this.remove()">`).join('')}</div>` : ''}

@@ -7,6 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const { need, int } = require('../lib/util.js');
 const launcher = require('../core/launcher.js');
+const { KEY: OPENING } = require('../core/opening.js');
 
 const MENU = ['物品', '技能', '装备', '状态', '整队', '保存'];
 const SOUNDS = ['光标', '确定', '取消', '不行', '装备', '保存', '读档', '战斗开始', '逃跑', '敌人攻击', '敌人受伤', '敌人倒下', 'Boss 倒下 1', 'Boss 倒下 2', '角色受伤', '角色倒下', '回复', '没打中', '躲开', '魔法躲开', '魔法反射', '商店', '使用物品', '使用技能'];
@@ -24,6 +25,7 @@ module.exports = function (ctx) {
     return {
       title: s.gameTitle || '', locale: s.locale || '', currency: s.currencyUnit || '',
       start: { map: Number(s.startMapId) || 0, x: Number(s.startX) || 0, y: Number(s.startY) || 0 },
+      opening: !!s[OPENING],
       title1: s.title1Name || '', title2: s.title2Name || '', titleBgm: (s.titleBgm && s.titleBgm.name) || '', drawTitle: s.optDrawTitle !== false,
       menu: MENU.map((label, i) => ({ label, on: (s.menuCommands || [])[i] !== false })),
       sounds: SOUNDS.slice(0, 4).map((label, i) => ({ label, name: ((s.sounds || [])[i] || {}).name || '' })),
@@ -47,6 +49,7 @@ module.exports = function (ctx) {
           if (b.currency != null) s.currencyUnit = String(b.currency).slice(0, 10);
           if (b.start) {
             const map = int(b.start.map, '开始地图不对'), x = int(b.start.x, '坐标不对'), y = int(b.start.y, '坐标不对');
+            need(!s[OPENING] || (s.startMapId === map && s.startX === x && s.startY === y), '请在「游戏开场」调整开场和玩家接管位置');
             const m = project.map(map);
             need(m, '地图 ' + map + ' 不存在');
             need(x >= 0 && y >= 0 && x < m.width && y < m.height, `(${x}, ${y}) 在地图外面`);

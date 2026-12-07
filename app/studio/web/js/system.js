@@ -9,8 +9,8 @@ async function viewSystem(main) {
       <span class="sp"></span><button class="small" id="sysLaunch" title="在游戏文件夹里放一个「开始游戏.cmd」：不开编辑器，双击就能玩（用浏览器的单独窗口）">${v.launcher ? '更新双击启动器' : '做双击启动器'}</button><button class="small" id="sysPlay">▶ 试玩</button></div>
     <div class="card"><div class="fgrid">
       <label for="sTitle">游戏名</label><input id="sTitle" maxlength="60" value="${esc(v.title)}">
-      <span>从哪开始</span><div class="folder-input"><select id="sMap">${v.maps.map(m => `<option value="${m.id}" ${m.id === v.start.map ? 'selected' : ''}>${m.id} ${esc(m.name)}</option>`).join('')}</select>
-        <input id="sX" type="number" min="0" value="${v.start.x}" style="width:80px" aria-label="x"><input id="sY" type="number" min="0" value="${v.start.y}" style="width:80px" aria-label="y"></div>
+      <span>从哪开始</span>${v.opening ? '<div><a href="#/opening">在「游戏开场」调整地图和接管位置</a></div>' : `<div class="folder-input"><select id="sMap">${v.maps.map(m => `<option value="${m.id}" ${m.id === v.start.map ? 'selected' : ''}>${m.id} ${esc(m.name)}</option>`).join('')}</select>
+        <input id="sX" type="number" min="0" value="${v.start.x}" style="width:80px" aria-label="x"><input id="sY" type="number" min="0" value="${v.start.y}" style="width:80px" aria-label="y"></div>`}
       <label for="sT1">标题画面</label><div class="folder-input"><select id="sT1">${opt(v.images.titles1, v.title1)}</select><select id="sT2">${opt(v.images.titles2, v.title2, '（不叠图）')}</select></div>
       <label for="sBgm">标题音乐</label><select id="sBgm">${opt(v.audio.bgm, v.titleBgm, '（没有）')}</select>
       <span>标题上写游戏名</span><label class="switch"><input type="checkbox" id="sDraw" ${v.drawTitle ? 'checked' : ''}><span>标题图里已经画了字就关掉</span></label>
@@ -32,7 +32,7 @@ async function viewSystem(main) {
     try {
       await api('system/update', {
         title: $('#sTitle').value,
-        start: { map: Number($('#sMap').value), x: Number($('#sX').value), y: Number($('#sY').value) },
+        start: v.opening ? undefined : { map: Number($('#sMap').value), x: Number($('#sX').value), y: Number($('#sY').value) },
         title1: $('#sT1').value, title2: $('#sT2').value, titleBgm: $('#sBgm').value, drawTitle: $('#sDraw').checked,
         menu: $$('[data-menu]').map(c => c.checked),
         sounds: $$('[data-snd]').map(s => s.value),

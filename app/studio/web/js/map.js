@@ -87,7 +87,7 @@ async function viewMap(main, id, mode, opts = {}) {
     mode: ['tiles', 'regions', 'passage', 'height', 'lights'].includes(mode) ? mode : 'events',
     tool: 'pen', layer: previous?.layer ?? 0, visibleLayers: previous?.visibleLayers ?? ALL_TILE_LAYERS,
     region: 1, passage: FX.PASSAGE.OPEN, heightValue: 1, stair: 8, heightBrush: 'level', tab: previous?.tab ?? null,
-    sel: { w: 1, h: 1, ids: [[null]] }, selRect: null,
+    sel: { w: 1, h: 1, ids: [[null]] }, selRect: null, rulePoint: null, ruleLayer: null,
     undo: [], redo: [], seq: 0, savedTop: 0,
     C: Math.max(8, Math.min(48, Math.floor(4096 / Math.max(w, h)))),
     D: previous?.D || 0, grid: false, embed,
@@ -271,6 +271,7 @@ function syncMapLayers() {
   $('#showMapLayers').classList.toggle('hidden', allVisible && (!parallax || ME.showParallax));
   const label = $('#mapEditingLayer');
   if (label) label.textContent = mapLayerText();
+  if (ME.rulePoint) syncTileRuleSelection();
 }
 function bindMapLayers() {
   const panel = $('#mapLayers');
@@ -281,6 +282,7 @@ function bindMapLayers() {
       const reveal = layer >= 0 && !layerVisible(layer);
       if (reveal) ME.visibleLayers |= 1 << layer;
       ME.layer = layer;
+      ME.ruleLayer = null;
       if (ME.mode !== 'tiles') setMapMode('tiles');
       else syncMapLayers();
       if (reveal) { drawAllCells(); showBoardBanner(meLayerShort(layer) + ' 已显示并切为当前编辑层'); }
@@ -618,7 +620,7 @@ function setMapMode(mode, first) {
   ed.className = 'mapedit mode-' + mode + (showSidebar ? ' withpal' : '');
   $('#board').className = 'board mode-' + mode + (S.labels ? ' labels' : '') + (ME.hasTiles ? ' tiled' : '');
   if ($('#modeHint')) $('#modeHint').textContent = mode === 'events' ? '点事件打开，拖动换位置，点空格子新建事件'
-    : mode === 'tiles' ? (ME.tileset?.tileRules ? '选素材绘制，或用「选块设置」直接点选地图图块' : '从右侧选图层和图块，左键画，右键吸取')
+    : mode === 'tiles' ? (ME.tileset?.tileRules ? '右键查看已有图块，或用「选块设置」点选、框选' : '从右侧选图层和图块，左键画，右键吸取')
     : mode === 'passage' ? '在地图上拖动涂画，右键吸取已有标记'
     : mode === 'lights' ? '点地图放置或选中光源，在右侧调整'
     : mode === 'height' ? '给地面分层，用台阶连接相差一级的格子'
@@ -668,9 +670,48 @@ function updateDirty() {
   if ($('#saveB')) { $('#saveB').disabled = !S.dirty || ME.saving; $('#discardB').disabled = !S.dirty || ME.saving; }
   if ($('#dirtyNote')) $('#dirtyNote').textContent = S.dirty ? '有未保存的修改' : '';
   if ($('#undoB')) { $('#undoB').disabled = !ME.undo.length; $('#redoB').disabled = !ME.redo.length; }
+  if (ME.rulePoint) syncTileRuleSelection();
 }
 
 // ---------- 调色板 ----------
+const paletteRuleIds = () => [...new Set(ME.sel.ids.flat().filter(id => id > 0))];
+function placedTileRules(point) {
+  const layers = TILE_LAYERS.map(layer => ({ layer, id: ME.data[idx(layer, point.x, point.y)] }))
+    .filter(tile => layerVisible(tile.layer) && tile.id > 0);
+  const preferred = ME.ruleLayer ?? ME.layer;
+  const tile = layers.find(item => item.layer === preferred) || layers[0];
+  return { layers, tile };
+}
+function syncTileRuleSelection() {
+  const button = $('#tileRuleButton');
+  if (!button || ME.mode !== 'tiles') return;
+  const info = $('#pinfo'), details = $('#placedTileInfo'), layerSelect = $('#placedTileLayer');
+  const point = ME.rulePoint;
+  details.hidden = !point;
+  if (!point) {
+    const ids = paletteRuleIds(), first = ME.sel.ids[0][0];
+    info.textContent = first == null ? '选择要绘制的图块' : ME.sel.w * ME.sel.h === 1
+      ? '已选 ' + tileLabel(first) : `已选 ${ME.sel.w} × ${ME.sel.h} 格`;
+    button.disabled = !ids.length || !ME.tileset.tileRules;
+    button.textContent = ids.length > 1 ? `图块属性（${ids.length}）` : '图块属性';
+    return;
+  }
+  const { layers, tile } = placedTileRules(point);
+  info.textContent = `地图格（${point.x}, ${point.y}）`;
+  button.disabled = !tile || !ME.tileset.tileRules;
+  button.textContent = '图块属性';
+  layerSelect.hidden = layers.length < 2;
+  const options = layers.map(({ layer, id }) => `<option value="${layer}">${esc(meLayerShort(layer) + ' · ' + tileLabel(id))}</option>`).join('');
+  if (layerSelect.innerHTML !== options) layerSelect.innerHTML = options;
+  if (tile) layerSelect.value = tile.layer;
+  $('#placedTileName').textContent = layers.length === 1 ? meLayerShort(tile.layer) + ' · ' + tileLabel(tile.id) : '';
+  const rule = tile && FX.tileRule(ME.tileset.tileRules, tile.id);
+  const passage = passageCell(point.x, point.y);
+  const attributes = tile && [tileWalkLabel(ME.flags[tile.id] || 0), rule?.blockLight ? '挡光' : '透光'];
+  if (tile && rule?.interaction) attributes.push('有交互模板');
+  if (tile && passage) attributes.push('本格通行标记 ' + PASSAGE_BRUSHES[passage].label);
+  $('#placedTileSummary').textContent = tile ? attributes.join(' · ') : '可见图层里没有图块';
+}
 function drawPalette() {
   const pal = $('#palette');
   if (ME.mode === 'events') { pal.innerHTML = ''; return; }
@@ -724,9 +765,14 @@ function drawPalette() {
   if (!ME.tab || !tabs.some(t => t.key === ME.tab)) ME.tab = tabs[0].key;
   const tab = tabs.find(t => t.key === ME.tab);
   const rows = Math.ceil(tab.cells.length / 8);
-  pal.innerHTML = `<div class="ptabs">${tabs.map(t => `<button data-tab="${t.key}" class="${t.key === ME.tab ? 'on' : ''}">${t.key}</button>`).join('')}</div>
-    <div class="pscroll"><div class="pwrap"><canvas id="pcv"></canvas><div class="psel hidden" id="psel"></div></div></div>
-    <div class="pinfo tile-rule-footer"><span id="pinfo"></span><button type="button" class="small" id="tileRuleButton">图块功能</button></div>`;
+  pal.innerHTML = `<div class="tile-rule-selection">
+      <div class="pinfo tile-rule-footer"><span id="pinfo"></span><button type="button" class="small" id="tileRuleButton">图块属性</button></div>
+      <div class="placed-tile-info" id="placedTileInfo" hidden>
+        <select id="placedTileLayer" aria-label="查看图层" hidden></select>
+        <div id="placedTileName"></div><div id="placedTileSummary" class="dim" aria-live="polite"></div>
+      </div>
+    </div><div class="ptabs">${tabs.map(t => `<button data-tab="${t.key}" class="${t.key === ME.tab ? 'on' : ''}">${t.key}</button>`).join('')}</div>
+    <div class="pscroll"><div class="pwrap"><canvas id="pcv"></canvas><div class="psel hidden" id="psel"></div></div></div>`;
   $$('[data-tab]', pal).forEach(b => b.onclick = () => { ME.tab = b.dataset.tab; drawPalette(); });
   const cv = $('#pcv'); cv.width = 8 * P; cv.height = rows * P;
   const c = cv.getContext('2d'); c.imageSmoothingEnabled = false;
@@ -737,7 +783,8 @@ function drawPalette() {
   });
   // 选中框：如果当前选的就在这一页，标出来
   const ruleButton = $('#tileRuleButton', pal);
-  const ruleIds = () => [...new Set(ME.sel.ids.flat().filter(id => id > 0))];
+  ruleButton.title = ME.tileset.tileRules ? '查看和编辑所选素材的属性' : '重启 rpgStudio 后可查看图块属性';
+  $('#placedTileLayer', pal).onchange = e => { ME.ruleLayer = Number(e.target.value); syncTileRuleSelection(); };
   const mark = () => {
     const s = $('#psel'), r = ME.selRect;
     if (!r || r.tab !== ME.tab) { s.classList.add('hidden'); } else {
@@ -745,15 +792,13 @@ function drawPalette() {
       s.style.left = r.c / 8 * 100 + '%'; s.style.top = r.r / rows * 100 + '%';
       s.style.width = r.w / 8 * 100 + '%'; s.style.height = r.h / rows * 100 + '%';
     }
-    const id = ME.sel.ids[0][0];
-    const one = ME.sel.w * ME.sel.h === 1;
-    $('#pinfo').textContent = id == null ? '选择要绘制的图块' : one ? '已选：' + tileLabel(id) : `已选 ${ME.sel.w} × ${ME.sel.h} 格`;
-    const ids = ruleIds();
-    ruleButton.disabled = !ids.length || !ME.tileset.tileRules;
-    ruleButton.title = ME.tileset.tileRules ? '可拖动框选一片图块后批量编辑' : '重启 rpgStudio 后可编辑图块功能';
-    ruleButton.textContent = ids.length > 1 ? `图块功能（${ids.length}）` : '图块功能';
+    syncTileRuleSelection();
   };
-  ruleButton.onclick = () => editMapTileRules(ME, ruleIds(), ME.rulePoint).catch(e => toast(e.message, true));
+  ruleButton.onclick = () => {
+    const point = ME.rulePoint;
+    if (point) openPlacedTileRules(point);
+    else editMapTileRules(ME, paletteRuleIds()).catch(e => toast(e.message, true));
+  };
   let a = null;
   const cellOf = ev => { const r = cv.getBoundingClientRect(); return { c: Math.max(0, Math.min(7, Math.floor((ev.clientX - r.left) / (r.width / 8)))), r: Math.max(0, Math.min(rows - 1, Math.floor((ev.clientY - r.top) / (r.height / rows)))) }; };
   const setSel = (p, q) => {
@@ -761,6 +806,7 @@ function drawPalette() {
     const ids = [];
     for (let y = 0; y < h; y++) { const row = []; for (let x = 0; x < w; x++) row.push(tab.cells[(r0 + y) * 8 + c0 + x] || 0); ids.push(row); }
     ME.rulePoint = null;
+    ME.ruleLayer = null;
     ME.sel = { w, h, ids }; ME.selRect = { tab: ME.tab, c: c0, r: r0, w, h };
     mark();
   };
@@ -768,7 +814,7 @@ function drawPalette() {
   cv.oncontextmenu = ev => {
     ev.preventDefault();
     const point = cellOf(ev), rect = ME.selRect;
-    if (!rect || rect.tab !== ME.tab || point.c < rect.c || point.c >= rect.c + rect.w || point.r < rect.r || point.r >= rect.r + rect.h) setSel(point, point);
+    if (ME.rulePoint || !rect || rect.tab !== ME.tab || point.c < rect.c || point.c >= rect.c + rect.w || point.r < rect.r || point.r >= rect.r + rect.h) setSel(point, point);
     ruleButton.click();
   };
   cv.onpointermove = ev => { if (a) setSel(a, cellOf(ev)); };
@@ -948,12 +994,18 @@ function pickAt(p) {
     return;
   }
   const id = mapTileSelection(p.x, p.y);
-  ME.rulePoint = id > 0 ? p : null;
+  ME.rulePoint = p;
+  ME.ruleLayer = null;
   ME.replaceFrom = id;
   selectTile(id);
   if (ME.tool === 'pick' || ME.tool === 'eraser') { ME.tool = 'pen'; drawTools(); }
 }
 const mapTileSelection = (x, y) => ME.layer >= 0 ? ME.data[idx(ME.layer, x, y)] : TM.topTile(ME.data, ME.w, ME.h, x, y);
+function openPlacedTileRules(point) {
+  const { tile } = placedTileRules(point);
+  if (!tile) { toast('这一格的可见图层里没有图块'); return; }
+  editMapTileRules(ME, [FX.tileRuleId(tile.id)], { ...point, layer: tile.layer }).catch(e => toast(e.message, true));
+}
 function bindStage() {
   const hit = $('#hit');
   let drag = null;
@@ -1020,13 +1072,20 @@ function bindStage() {
     if (d.rect) {
       const x0 = Math.min(d.a.x, d.b.x), y0 = Math.min(d.a.y, d.b.y), x1 = Math.max(d.a.x, d.b.x), y1 = Math.max(d.a.y, d.b.y);
       if (d.rules) {
+        showBox(null);
+        if (x0 === x1 && y0 === y1) {
+          ME.rulePoint = d.a;
+          ME.ruleLayer = null;
+          syncTileRuleSelection();
+          openPlacedTileRules(d.a);
+          return;
+        }
         const ids = new Set();
         for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
           const id = mapTileSelection(x, y);
           if (id > 0) ids.add(FX.tileRuleId(id));
         }
-        showBox(null);
-        if (ids.size) editMapTileRules(ME, [...ids], x0 === x1 && y0 === y1 ? d.a : null).catch(e => toast(e.message, true));
+        if (ids.size) editMapTileRules(ME, [...ids]).catch(e => toast(e.message, true));
         else toast('所选区域在当前图层没有图块');
         return;
       }

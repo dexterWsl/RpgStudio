@@ -11,6 +11,7 @@
 const path = require('path');
 const { createStudio } = require('../handler.js');
 const { BGM_LINE, splitVoice, formatVoice } = require('../core/audio-cues.js');
+const popup = require('../core/popup.js');
 
 const args = process.argv.slice(2);
 const dir = args.find(a => !a.startsWith('--'));
@@ -55,9 +56,10 @@ T.xref.each((at, list) => {
   const r0 = run(al.text);
   if (!r0.unchanged || J(r0.list) !== J(list)) return fail(where, '不改直接保存，结果不一样');
   const lines = al.text.split('\n');
-  const k = lines.findIndex(l => {
+  const k = lines.findIndex((l, i) => {
     const s = stripBar(l).trim();
-    return s && !/^[#＃■＋+]/.test(s) && !BGM_LINE.test(s);
+    const alias = i > 0 && popup.HEAD.test(stripBar(lines[i - 1]).trim()) && popup.aliasOf(s);
+    return s && !alias && !/^[#＃■＋+]/.test(s) && !BGM_LINE.test(s);
   });
   if (k >= 0) {
     const t = lines.slice();

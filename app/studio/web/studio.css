@@ -61,35 +61,47 @@ body>header{flex:none;display:flex;align-items:center;gap:12px;padding:8px 14px;
 .pmenu .pm-sep{height:1px;background:var(--line2);margin:4px 2px}
 .pmenu a{color:var(--ink2)}
 /* 没有能打开的游戏：只留「工程」页 */
-.nogame #nav,.nogame .search,.nogame #setBtn,.nogame #newSceneBtn,.nogame #playMenu{display:none}
+.nogame #nav,.nogame .search,.nogame .top-menu{display:none}
 .nogame .shell,.nogame .shell.noside{grid-template-columns:minmax(0,1fr)}
 
 /* ---------- 三栏 ---------- */
 .shell{flex:1;min-height:0;display:grid;grid-template-columns:304px minmax(0,1fr) 320px}
 .shell.noside{grid-template-columns:304px minmax(0,1fr)}
 .shell.noside #side{display:none}
-#nav{border-right:1px solid var(--line);background:var(--panel);display:flex;flex-direction:column;min-height:0}
+#nav{border-right:1px solid var(--line);background:var(--panel);display:flex;flex-direction:column;min-height:0;overflow:auto}
 #main{min-width:0;min-height:0;overflow:auto;position:relative}
 #side{border-left:1px solid var(--line);background:var(--panel);min-height:0;overflow:auto}
 
-/* 左栏：地图与公共事件在上方，相关页面集中在下方 */
-.nav-browser-tabs{display:flex;gap:4px;margin:10px 10px 0;padding:3px;background:var(--field);border:1px solid var(--line);border-radius:9px}
-.nav-browser-tabs button{flex:1;padding:5px 8px;background:transparent;border:1px solid transparent;color:var(--ink2);border-radius:6px}
-.nav-browser-tabs button.on{color:var(--ink);background:var(--raise);border-color:#3a4658}
-.navfilter{padding:7px 10px 5px}
+/* 左栏：常用制作入口、按需工具和当前浏览列表 */
+.nav-browser{display:flex;flex-direction:column;flex:1;min-height:145px;border-top:1px solid var(--line)}
+.nav-browser-heading{display:flex;align-items:baseline;gap:8px;padding:9px 12px 0}
+.nav-browser-heading h2{flex:none;font-size:12.5px;font-weight:650}
+.nav-browser-heading span{font-size:11.5px;color:var(--ink2)}
+.navfilter{padding:5px 10px}
 .navfilter input{width:100%;padding:5px 9px;font-size:12.5px}
-.navlist{flex:1;min-height:64px;overflow:auto;padding:2px 6px 6px}
+.navlist{flex:1;min-height:0;overflow:auto;scrollbar-gutter:stable;padding:2px 6px 6px}
 .nav-empty{padding:8px;color:var(--ink2);font-size:13px}
-.nav-actions{padding:6px 10px 8px}
+.nav-actions{padding:0 10px 5px}
 .nav-action-row{display:flex;flex-wrap:wrap;gap:6px}
-.navlinks{display:grid;gap:6px;max-height:54%;flex:none;overflow:auto;padding:7px 10px 10px;border-top:1px solid var(--line)}
-.navlinks :is(h2,summary){padding:2px 5px;font-size:12px;font-weight:600;color:var(--ink2)}
-.navlinks summary{cursor:pointer}
-.nav-maintenance{border-top:1px solid var(--line2);padding-top:3px}
+.navlinks{display:grid;gap:7px;flex:none;padding:9px 10px 7px}
+.navlinks h2{padding:1px 4px 5px;font-size:12px;font-weight:650;color:var(--ink2)}
+.nav-work-heading{display:flex;align-items:center;justify-content:space-between}
+.nav-work-heading #navClose{display:none}
+.nav-groups{display:grid;gap:1px;max-height:min(34vh,230px);overflow:auto;border-top:1px solid var(--line2);padding-top:4px}
+.navlinks summary{display:flex;align-items:center;gap:7px;min-height:30px;padding:3px 6px;border-radius:6px;list-style:none;cursor:pointer;font-size:12.5px;font-weight:600}
+.navlinks summary::-webkit-details-marker{display:none}
+.navlinks summary::before{content:"";width:5px;height:5px;flex:none;border-right:1px solid;border-bottom:1px solid;transform:rotate(-45deg);color:var(--ink2)}
+.navlinks details[open]>summary::before{transform:rotate(45deg)}
+.navlinks summary:hover,.navlinks details[open]>summary{background:var(--raise)}
+.navlinks summary small{margin-left:auto;font-weight:400}
 .navsub{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px}
-.navlinks a{display:flex;align-items:center;justify-content:space-between;gap:4px;min-height:30px;padding:3px 7px;border-radius:6px;color:var(--ink);font-size:13px}
-.navlinks a:hover{background:var(--raise)}
-.navlinks a.on{background:#1c2633;color:#fff;box-shadow:inset 2px 0 0 var(--acc)}
+.navlinks :is(a,button){display:flex;align-items:center;justify-content:space-between;gap:4px;min-height:30px;padding:3px 7px;border:1px solid transparent;border-radius:6px;background:transparent;color:var(--ink);text-align:left;font-size:13px}
+.navlinks :is(a,button):hover{background:var(--raise)}
+.navlinks :is(a,button).on{background:#1c2633;color:#fff;box-shadow:inset 2px 0 0 var(--acc)}
+.navlinks small{font-size:11.5px;color:var(--ink2);line-height:1.35}
+.nav-primary{gap:4px;margin-bottom:3px}
+.nav-primary :is(a,button){min-height:46px;flex-direction:column;justify-content:center;align-items:flex-start;gap:0;background:var(--field);border-color:var(--line2);font-weight:600}
+.nav-primary small{font-weight:400}
 .navlinks a em{font-style:normal;font-size:11px;line-height:18px;color:var(--ink2);background:var(--field);border-radius:999px;padding:0 5px}
 .navlinks a.on em{color:#d5e4f2;background:#243140}
 .tree a,.celist a{display:flex;align-items:center;gap:6px;padding:4px 8px;border-radius:7px;color:var(--ink);font-size:13px;min-height:30px}
@@ -251,6 +263,10 @@ body>header{flex:none;display:flex;align-items:center;gap:12px;padding:8px 14px;
 .light-range-controls{margin-top:12px}
 .light-range-controls .fgrid{margin-top:8px}
 .tile-rule-footer{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.tile-rule-selection{flex:none;border-bottom:1px solid var(--line2)}
+.tile-rule-selection .pinfo{border-top:0}
+.placed-tile-info{padding:0 10px 8px;font-size:12px;overflow-wrap:anywhere}
+.placed-tile-info select{width:100%;font-size:12px;margin-bottom:4px}
 .tile-rule-directions:not([hidden]){display:flex;flex-wrap:wrap;gap:8px}
 .weather-power{display:flex;align-items:center;gap:10px}
 .weather-power input{flex:1;min-width:0}
@@ -303,7 +319,9 @@ dialog.dlg-map-resize{width:min(760px,calc(100vw - 24px))}
 .mmenu .mlist button{background:transparent;border:0;text-align:left;padding:7px 10px;border-radius:6px;font-size:13px}
 .mmenu .mlist button:hover{background:#26303d}
 .mmenu .mlist .mdanger{color:#ec8f97}
-.playmenu>summary{width:auto;padding:0 10px;font-size:12.5px;border-color:var(--line);color:var(--ink)}
+.top-menu>summary{width:auto;height:32px;padding:0 10px;font-size:12.5px;border-color:var(--line);color:var(--ink)}
+.playmenu>summary{background:var(--acc);border-color:var(--acc);color:var(--acc-ink);font-weight:650}
+.playmenu>summary:hover,.playmenu[open]>summary{background:#71b6ec;border-color:#71b6ec;color:var(--acc-ink)}
 .playmenu .mlist{min-width:210px}
 .when{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 14px;align-items:start;padding:12px 14px;margin-bottom:14px}
 .when .k{color:var(--ink3);font-size:12.5px;padding-top:2px}
@@ -512,7 +530,7 @@ dialog.dlg-map-resize{width:min(760px,calc(100vw - 24px))}
 .folder-row{display:flex;justify-content:space-between;gap:12px;text-align:left;padding:10px 12px}
 .folder-row span:first-child{overflow-wrap:anywhere}
 body.project-picker .shell{grid-template-columns:minmax(0,1fr)}
-body.project-picker #newSceneBtn,body.project-picker #playMenu,body.project-picker #nav,body.project-picker #side,body.project-picker #stagePick,body.project-picker .search,body.project-picker #setBtn,body.project-picker #hostLinks,body.project-picker #navToggle{display:none}
+body.project-picker .top-menu,body.project-picker #nav,body.project-picker #side,body.project-picker #stagePick,body.project-picker .search,body.project-picker #hostLinks,body.project-picker #navToggle{display:none}
 body.project-picker .cwBar [data-act="upload"],body.project-picker .cwBar [data-act="export"]{display:none}
 body.project-picker #main>.page{max-width:1000px;margin:0 auto;padding-top:30px}
 .imodes{display:flex;flex-direction:column;gap:6px}
@@ -1061,8 +1079,8 @@ dialog.playerdlg::backdrop{background:rgba(0,0,0,.82)}
 @media (max-width:820px){
   body>header{flex-wrap:wrap;gap:8px 10px;padding:8px 12px}
   #navToggle{display:inline-flex}
+  .nav-work-heading #navClose{display:inline-flex;min-height:32px}
   .proj .tag:not(.acc){display:none}
-  #setBtn{display:none}
   .search{order:5;flex:1 1 100%}
   .shell,.shell.noside{grid-template-columns:minmax(0,1fr)}
   #nav{position:fixed;left:0;top:0;bottom:0;width:min(320px,88vw);z-index:50;visibility:hidden;transform:translateX(-102%);transition:transform .18s ease;box-shadow:20px 0 40px rgba(0,0,0,.5)}
@@ -1100,7 +1118,6 @@ dialog.playerdlg::backdrop{background:rgba(0,0,0,.82)}
   .pw-stage.withside{grid-template-columns:minmax(0,1fr)}
   .pw-side{position:static;max-height:none}
   .mapembed .board{height:52vh}
-  #newSceneBtn{padding:3px 8px}
   .scbody{grid-template-columns:minmax(0,1fr)}
   .scprev{position:static}
 }

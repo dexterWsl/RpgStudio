@@ -1,5 +1,7 @@
 'use strict';
 const { BGM_LINE, parseBgm, splitVoice, voiceCommand } = require('./audio-cues.js');
+const popup = require('./popup.js');
+const { CHOICE_BRANCH, CHOICE_CANCEL, CHOICE_END, structuredChoice, stripBar } = require('./flow-syntax.js');
 // 编辑框里的「剧情脚本」写法 ↔ 指令（通用版：名字从工程里查，图片规则和对话框样式由调用方给）
 //
 //   名字：台词              一个对话框（不写名字 = 旁白）
@@ -327,10 +329,20 @@ function createScript(project, opts = {}) {
       return true;
     };
     let choice = null, shop = null;
-    const stack = [];                                   // 还没收尾的 #如果
-    const target = () => (stack.length ? stack[stack.length - 1].branch : items);
+    const stack = [];                                   // 还没收尾的条件和选项
+    const target = () => {
+      const frame = stack.at(-1);
+      if (!frame) return items;
+      if (!frame.branch) throw new Error('选项内容前面要先写 #选了「选项名」');
+      return frame.branch;
+    };
     const parseOne = line => {
       if (BGM_LINE.test(line)) return parseBgm(line);
+      if (popup.HEAD.test(line)) return popup.parsePopup(line);
+      const inputVar = /^[#＃]\s*变量\s*(.+?)\s*[=＝]\s*[@＠](.+)$/.exec(line);
+      if (inputVar) return { type: 'popupVar', id: resolveRef(inputVar[1], 'var'), key: inputVar[2].trim() };
+      const rename = /^[#＃]\s*改名\s+(.+?)\s*[=＝]\s*[@＠](.+)$/.exec(line);
+      if (rename) return { type: 'popupName', actor: isProtagonist(rename[1]) ? 0 : resolveRef(rename[1], 'actor'), who: rename[1], key: rename[2].trim() };
       const light = /^[#＃]\s*光源\s+(?:(主角)|(\d+)\s+(\d+))\s+(开|关)$/.exec(line);
       if (light) return { type: 'mapLight', target: light[1] ? 'player' : Number(light[2]) + ',' + Number(light[3]), on: light[4] === '开' };
       const range = /^[#＃]\s*光源范围\s+(?:(主角)|(\d+)\s+(\d+))\s+(\d+(?:\.\d+)?)\s+(\d+)$/.exec(line);
@@ -463,8 +475,9 @@ function createScript(project, opts = {}) {
       if (nameBox && m && m[2]) return { type: 'say', speaker: m[1].trim(), text: m[2].trim(), ...recording };
       return { type: 'say', speaker: '', text, ...recording };
     };
-    for (const [i, raw] of String(text || '').split(/\r?\n/).entries()) {
-      const line = raw.trim();
+    const lines = String(text || '').split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      let line = stripBar(lines[i]).trim();
       if (!line) continue;
       const lineError = message => new Error((settlement ? '第 ' + (i + 1) + ' 行 · ' : '') + message);
       if (shop) {
@@ -485,8 +498,42 @@ function createScript(project, opts = {}) {
         shop = null;
         continue;
       }
+      const alias = stripBar(lines[i + 1] || '').trim();
+      if (!settlement && popup.HEAD.test(line) && alias && popup.aliasOf(alias)) { line += '\n' + alias; i++; }
       const shopHead = !settlement && shopStart.exec(line);
       if (shopHead) { shop = { buyOnly: !!shopHead[1], lines: [] }; continue; }
+      if (!settlement) {
+        const branch = CHOICE_BRANCH.exec(line);
+        const cancel = CHOICE_CANCEL.test(line), end = CHOICE_END.test(line);
+        if (branch || cancel || end) {
+          const node = stack.at(-1);
+          if (node?.type !== 'choice') throw lineError('「' + line + '」需要放在完整的选项块内');
+          if (branch) {
+            if (node.cancel) throw lineError('选项要写在「按取消时」前面');
+            if (!branch[1].trim()) throw lineError('请填写选项名');
+            node.labels.push(branch[1]);
+            node.branch = [];
+            node.branches.push(node.branch);
+          } else if (cancel) {
+            if (node.cancel) throw lineError('一个选项只能有一段「按取消时」');
+            node.cancel = node.branch = [];
+          } else {
+            if (node.labels.length < 2 || node.labels.length > 6) throw lineError('请写 2～6 个选项分支');
+            stack.pop();
+            target().push(node);
+          }
+          choice = null;
+          continue;
+        }
+        if (structuredChoice(lines, i)) {
+          stack.push({ type: 'choice', labels: [], branches: [], branch: null, cancel: null });
+          choice = null;
+          continue;
+        }
+        if (/^■\s*(?:如果\s+|否则$|条件结束$)/.test(line)) {
+          line = line.replace(/^■\s*/, '#');
+        }
+      }
       // #如果 条件 … #否则 … #结束
       const gameHead = !settlement && /^#游戏\s+(.+?)\s+通关$/.exec(line);
       const definition = gameHead && require('./games').gameOf(P.sys(),gameHead[1]);
@@ -506,7 +553,7 @@ function createScript(project, opts = {}) {
       }
       if (/^[#＃]\s*(?:否则|不然)\s*$/.test(line)) {
         const node = stack[stack.length - 1];
-        if (!node) throw lineError('「#否则」前面没有 #如果');
+        if (node?.type !== 'if') throw lineError('「#否则」前面没有对应的 #如果');
         if (node.else) throw lineError('一个 #如果 只能写一个 #否则');
         node.else = [];
         node.branch = node.else;
@@ -514,7 +561,7 @@ function createScript(project, opts = {}) {
       }
       if (/^[#＃]\s*(?:结束|条件结束|结束条件|endif)\s*$/i.test(line)) {
         const node = stack.pop();
-        if (!node) throw lineError('「' + (settlement ? '#条件结束' : '#结束') + '」前面没有 #如果');
+        if (node?.type !== 'if') throw lineError('「' + (settlement ? '#条件结束' : '#结束') + '」前面没有对应的 #如果');
         target().push(node);
         continue;
       }
@@ -547,7 +594,7 @@ function createScript(project, opts = {}) {
       target().push(parseOne(line));
     }
     if (shop) throw new Error('「#商店」还差一个「#商店结束」');
-    if (stack.length) throw new Error('「#如果」还差 ' + stack.length + ' 个「' + (settlement ? '#条件结束' : '#结束') + '」');
+    if (stack.length) throw new Error(stack.at(-1).type === 'choice' ? '选项缺少「#选项结束」' : '条件缺少「#结束」');
     return items;
   }
 
@@ -577,12 +624,17 @@ function createScript(project, opts = {}) {
         continue;
       }
       if (it.type === 'choice') {
-        out.push({ code: 102, indent: 0, parameters: [it.labels.slice(), it.labels.length - 1, 0, 2, 1] });
+        out.push({ code: 102, indent: 0, parameters: [it.labels.slice(), it.cancel ? -2 : it.labels.length - 1, 0, 2, 1] });
         it.branches.forEach((br, idx) => {
           out.push({ code: 402, indent: 0, parameters: [idx, it.labels[idx]] });
           for (const sub of scriptCommands(br, o)) out.push({ ...sub, indent: (sub.indent || 0) + 1 });
           out.push({ code: 0, indent: 1, parameters: [] });
         });
+        if (it.cancel) {
+          out.push({ code: 403, indent: 0, parameters: [] });
+          for (const sub of scriptCommands(it.cancel, o)) out.push({ ...sub, indent: (sub.indent || 0) + 1 });
+          out.push({ code: 0, indent: 1, parameters: [] });
+        }
         out.push({ code: 404, indent: 0, parameters: [] });
         continue;
       }
@@ -652,6 +704,15 @@ function createScript(project, opts = {}) {
       case 'mapTileLayer': return stageCommands('tileLayer', { layer: it.layer, show: it.show });
       case 'tint': return [{ code: 223, indent: 0, parameters: [TINTS[it.tone].slice(), Math.max(1, Math.round(it.sec * 60)), true] }];
       case 'shake': return [{ code: 225, indent: 0, parameters: [it.power, 5, 30, true] }];
+      case 'popup': return stageCommands('popup', { prompt: it.prompt, key: it.key, fallback: it.fallback });
+      case 'popupVar': {
+        if (!it.key || !exists('var', it.id)) throw new Error('找不到变量，或缺少要引用的 @弹窗输入');
+        return [{ code: 122, indent: 0, parameters: [it.id, it.id, 0, 4, popup.valueScript(it.key)] }];
+      }
+      case 'popupName': {
+        if (!it.key || (!isProtagonist(it.who) && !exists('actor', it.actor))) throw new Error('请写有效的角色和 @弹窗输入，例如 #改名 主角=@请输入名称');
+        return stageCommands('popupName', { actor: it.actor, key: it.key });
+      }
       case 'balloon': return [{ code: 213, indent: 0, parameters: [it.target, it.balloon, true] }];
       case 'call': {
         if (!it.id || !P.has('ce', it.id)) throw new Error('找不到这个场景：' + (it.ref || it.id));
@@ -724,6 +785,8 @@ function createScript(project, opts = {}) {
     const a = pc.args;
     const str = k => String(a[k] == null ? '' : a[k]);
     switch (pc.cmd) {
+      case 'popup': return popup.popupLine(a);
+      case 'popupName': return '#改名 ' + (Number(a.actor) ? refText('actor', Number(a.actor)) : '主角') + '=@' + str('key');
       case 'bgm': return '@音效 ' + str('name') + (str('ending') === 'true' ? ' 结束' : '');
       case 'light': case 'lightRange': {
         const target = a.target === 'player' ? '主角' : str('target').replace(',', ' ');
@@ -783,6 +846,10 @@ function createScript(project, opts = {}) {
     const vol = a => (a && Number(a.volume) !== 90 ? ' ' + a.volume : '');
     const plain = a => a && a.name && Number(a.pan || 0) === 0 && Number(a.pitch == null ? 100 : a.pitch) === 100;
     switch (c.code) {
+      case 122: {
+        const key = popup.variableInput(c);
+        return key && exists('var', p[0]) ? '#变量 ' + refText('var', p[0]) + '=@' + key : '';
+      }
       case 221: return '#淡出';
       case 222: return '#淡入';
       case 241: return plain(p[0]) ? '#音乐 ' + p[0].name + vol(p[0]) : '';

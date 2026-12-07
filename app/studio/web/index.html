@@ -9,7 +9,7 @@
 </head>
 <body class="project-picker">
 <header>
-  <button id="navToggle" class="quiet small" aria-controls="nav" aria-expanded="false">目录</button>
+  <button id="navToggle" class="quiet small" aria-controls="nav" aria-expanded="false">菜单</button>
   <a class="brand" href="#/"><b>rpg</b>Studio</a>
   <div class="gamepick" id="proj"></div>
   <div class="stagepick" id="stagePick" hidden></div>
@@ -18,70 +18,86 @@
     <input id="q" type="search" placeholder="搜台词、事件、玩法、开关…（按 / 聚焦）" autocomplete="off">
   </div>
   <span class="sp"></span>
-  <details class="mmenu playmenu" id="playMenu"><summary title="在浏览器里玩这个游戏（不用装 RPG Maker）">▶ 试玩</summary>
+  <details class="mmenu top-menu playmenu" id="playMenu"><summary title="在浏览器里试运行当前游戏">▶ 试玩</summary>
     <div class="mlist" role="menu"><button type="button" role="menuitem" id="playTitle">从标题画面开始</button><button type="button" role="menuitem" id="playNew">跳过标题，直接开始新游戏</button></div></details>
-  <button id="newSceneBtn" class="primary small">＋ 新建场景</button>
-  <button id="setBtn" class="quiet small">工程设置</button>
+  <details class="mmenu top-menu" id="createMenu"><summary>＋ 新建</summary>
+    <div class="mlist">
+      <button type="button" id="newMapQuick">地图</button>
+      <button type="button" id="newSceneBtn">场景</button>
+      <button type="button" id="newCeQuick">公共事件</button>
+    </div>
+  </details>
   <span id="hostLinks" style="display:contents"></span>
 </header>
 
 <div class="shell noside" id="shell">
-  <nav id="nav" aria-label="目录">
-    <div class="nav-browser-tabs" role="group" aria-label="浏览地图和公共事件">
-      <button type="button" class="on" data-tab="maps" id="navMaps" aria-controls="navlist" aria-pressed="true">地图</button>
-      <button type="button" data-tab="ces" aria-controls="navlist" aria-pressed="false">公共事件</button>
-    </div>
-    <div class="navfilter"><input id="navq" type="search" placeholder="筛选地图" aria-label="筛选地图" autocomplete="off"></div>
-    <div class="navlist" id="navlist"></div>
-    <div class="nav-actions">
-      <div class="nav-action-row" data-nav-actions="maps">
-        <button type="button" class="small" id="newMapTop">新建地图</button>
-        <button type="button" class="quiet small" id="newMapTemplate">地图模板</button>
-      </div>
-      <div class="nav-action-row hidden" data-nav-actions="ces">
-        <button type="button" class="small" id="newCe">新建公共事件</button>
-      </div>
-    </div>
+  <nav id="nav" aria-label="制作菜单">
     <div class="navlinks" id="navlinks">
-      <section aria-labelledby="navMaterialLabel">
-        <h2 id="navMaterialLabel">地图与素材</h2>
+      <section aria-labelledby="navWorkLabel">
+        <div class="nav-work-heading">
+          <h2 id="navWorkLabel">制作内容</h2>
+          <button type="button" class="quiet small" id="navClose" aria-label="关闭制作菜单">关闭</button>
+        </div>
+        <div class="navsub nav-primary">
+          <button type="button" data-tab="maps" data-k="map" id="navMaps" aria-controls="navBrowser" aria-pressed="true"><span>地图与事件</span><small>画地图、放交互</small></button>
+          <a href="#/people" data-k="people"><span>人物与立绘</span><small>建角色、换造型</small></a>
+          <a href="#/scenes" data-k="scenes"><span>场景与台词</span><small>写剧情、编排演出</small></a>
+          <a href="#/opening" data-k="opening"><span>游戏开场</span><small>起名、序章、接管点</small></a>
+        </div>
         <div class="navsub">
-          <a href="#/tilesets" data-k="tilesets">图块集</a>
-          <a href="#/assets" data-k="assets">导入素材</a>
-          <a href="#/tools" data-k="tools">工具</a>
-          <a href="#/sprites" data-k="sprites">小人库</a>
+          <a href="#/progress" data-k="progress" title="按章节或天数安排事件先后">剧情进度</a>
+          <button type="button" data-tab="ces" data-k="ce" aria-controls="navBrowser" aria-pressed="false" title="管理多个事件共用的逻辑">公共事件</button>
         </div>
       </section>
-      <section aria-labelledby="navStoryLabel">
-        <h2 id="navStoryLabel">剧情与人物</h2>
-        <div class="navsub">
-          <a href="#/progress" data-k="progress">剧情进度</a>
-          <a href="#/scenes" data-k="scenes">场景</a>
-          <a href="#/people" data-k="people">人物</a>
-          <a href="#/quests" data-k="quests">任务</a>
-          <a href="#/gallery" data-k="gallery">回想房</a>
-          <a href="#/games" data-k="games">小游戏</a>
-        </div>
-      </section>
-      <section aria-labelledby="navDataLabel">
-        <h2 id="navDataLabel">游戏数据</h2>
-        <div class="navsub">
-          <a href="#/inventory" data-k="inventory">物品与装备</a>
-          <a href="#/settlements" data-k="settlements">结算组</a>
-          <a href="#/names/var" data-k="var">数值 <em id="nVar"></em></a>
-          <a href="#/names/switch" data-k="switch">开关 <em id="nSw"></em></a>
-        </div>
-      </section>
-      <details class="nav-maintenance">
-        <summary>工程</summary>
-        <div class="navsub">
-          <a href="#/" data-k="home">概览</a>
-          <a href="#/system" data-k="system">游戏设置</a>
-          <a href="#/check" data-k="check">结构检查</a>
-          <a href="#/plugins" data-k="plugins">插件</a>
-        </div>
-      </details>
+      <div class="nav-groups">
+        <details name="studio-nav">
+          <summary><span>玩法与规则</span><small>任务、奖励、进度条件</small></summary>
+          <div class="navsub">
+            <a href="#/quests" data-k="quests">任务</a>
+            <a href="#/games" data-k="games">小游戏</a>
+            <a href="#/inventory" data-k="inventory">物品与装备</a>
+            <a href="#/gallery" data-k="gallery">回想房</a>
+            <a href="#/names/var" data-k="var" title="记录数值，或用变量组汇总多个条件">数值与变量组 <em id="nVar"></em></a>
+            <a href="#/names/switch" data-k="switch">开关 <em id="nSw"></em></a>
+            <a href="#/settlements" data-k="settlements" title="把任务奖励等一组效果放在一起复用">结算组</a>
+          </div>
+        </details>
+        <details name="studio-nav">
+          <summary><span>素材与工具</span><small>导入、加工、分类</small></summary>
+          <div class="navsub">
+            <a href="#/assets" data-k="assets">导入素材</a>
+            <a href="#/tilesets" data-k="tilesets">图块集</a>
+            <a href="#/sprites" data-k="sprites">小人库</a>
+            <a href="#/tools" data-k="tools">图片工具</a>
+          </div>
+        </details>
+        <details name="studio-nav">
+          <summary><span>设置与交付</span><small>标题、检查、导出</small></summary>
+          <div class="navsub">
+            <a href="#/system" data-k="system" title="游戏标题、标题画面、音乐和游戏菜单">游戏设置</a>
+            <a href="#/check" data-k="check">结构检查</a>
+            <a href="#/" data-k="home">工程概览</a>
+            <a href="#/projects" data-k="projects">工程管理与导出</a>
+            <a href="#/plugins" data-k="plugins">插件</a>
+            <button type="button" id="setBtn" title="编辑器采用的工程配置和图片编号">编辑器设置</button>
+          </div>
+        </details>
+      </div>
     </div>
+    <section class="nav-browser" id="navBrowser" aria-labelledby="navBrowserTitle">
+      <div class="nav-browser-heading"><h2 id="navBrowserTitle">地图列表</h2><span id="navBrowserHint"></span></div>
+      <div class="navfilter"><input id="navq" type="search" placeholder="筛选地图" aria-label="筛选地图" autocomplete="off"></div>
+      <div class="nav-actions">
+        <div class="nav-action-row" data-nav-actions="maps">
+          <button type="button" class="small" id="newMapTop">新建地图</button>
+          <button type="button" class="quiet small" id="newMapTemplate">地图模板</button>
+        </div>
+        <div class="nav-action-row hidden" data-nav-actions="ces">
+          <button type="button" class="small" id="newCe">新建公共事件</button>
+        </div>
+      </div>
+      <div class="navlist" id="navlist"></div>
+    </section>
   </nav>
   <main id="main"><div class="loading">正在读取工程…</div></main>
   <aside id="side" aria-label="引用"></aside>
@@ -140,6 +156,7 @@
 <script src="/studio/tools/tileset-maker/editor.js"></script>
 <script src="/studio/js/tilesets.js"></script>
 <script src="/studio/js/system.js"></script>
+<script src="/studio/js/opening.js"></script>
 <script src="/studio/js/main.js"></script>
 </body>
 </html>
