@@ -8,8 +8,8 @@
 //   GET  projects/export?id=       对照原版导出补丁（zip）
 //   POST projects/baseline {id, path}  用这个文件夹重拍原版
 //   POST projects/merge {id, upstream, out}  把当前改动合进新版本，写到新文件夹
-//   GET  projects/engines          新建游戏时引擎能从哪拷：找到的 RPG Maker MZ、列表里的 MZ 游戏
-//   POST projects/new {title, engine: {project} | {path}, copyAssets, hero}   新建空白游戏（放进系统，切换过去）
+//   GET  projects/engines          本机默认引擎和可选来源
+//   POST projects/new {title, hero, engine?, copyAssets?, saveDefault?}   新建空白游戏，省略 engine 使用默认 MZ
 const fs = require('fs');
 const path = require('path');
 const { need, UserError } = require('../lib/util.js');
@@ -21,6 +21,8 @@ module.exports = function (ctx) {
   const reg = ctx.registry;
   const off = () => need(reg, '这个服务没有打开工程列表（只有本机版 / 编辑器里有）');
   const maxUpload = ctx.maxUpload;
+  const engineHome = () => path.join(path.dirname(reg.dir()), 'engines', 'mz');
+  const installedEngines = () => ctx.canConfigure() ? Blank.findRpgMakerMZ().map(Blank.engineInfo).filter(info => info.ok) : [];
   const view = () => {
     off();
     const cur = reg.current();
@@ -40,10 +42,13 @@ module.exports = function (ctx) {
         projects: () => view(),
         'projects/engines'() {
           off();
-          const installs = ctx.canConfigure() ? Blank.findRpgMakerMZ().map(p => ({ path: p, label: 'RPG Maker MZ 自带的空白工程', version: Blank.engineInfo(p).version || '', newdata: true })) : [];
+          const cached = Blank.engineInfo(engineHome());
+          const installed = installedEngines();
+          const preferred = cached.ok ? cached : installed[0];
+          const installs = installed.map(info => ({ path: info.dir, label: 'RPG Maker MZ 自带的空白工程', version: info.version, newdata: true }));
           const games = reg.list().map(p => ({ p, e: Blank.engineInfo(p.gameDir) })).filter(x => x.e.ok)
             .map(x => ({ project: x.p.id, label: x.p.name, version: x.e.version || '', path: x.p.gameDir }));
-          return { installs, games, canBrowse: ctx.canConfigure() };
+          return { default: preferred ? { version: preferred.version, cached: cached.ok } : null, installs, games, canBrowse: ctx.canConfigure() };
         },
         'projects/folders'(q) {
           off();
@@ -81,22 +86,39 @@ module.exports = function (ctx) {
       post: {
         'projects/new'(b) {
           off();
-          const e = b.engine || {};
-          let engineDir = '';
-          if (e.project) {
-            const p = reg.get(String(e.project));
-            need(p, '没有这个工程');
-            engineDir = p.gameDir;
-          } else {
-            need(ctx.canConfigure(), '只有管理员能从这台电脑上的文件夹拷引擎');
-            engineDir = String(e.path || '').trim().replace(/^["']|["']$/g, '');
-            need(engineDir, '选一个引擎来源：RPG Maker MZ 的 newdata 文件夹，或者一个 MZ 游戏');
-          }
-          const info = Blank.engineInfo(engineDir);
-          need(info.ok, info.error);
+          const title = String(b.title || '').trim();
+          need(title, '给游戏起个名字');
+          const source = b.engine;
+          const cached = Blank.engineInfo(engineHome());
           const id = 'p' + Date.now().toString(36) + require('crypto').randomBytes(2).toString('hex');
-          let r;
-          try { r = Blank.createGame(path.join(reg.dir(), id), { title: b.title, engineDir: info.dir, copyAssets: !!b.copyAssets, hero: String(b.hero || '').trim().slice(0, 20) || '主角' }); }
+          let r, info;
+          try {
+            if (source?.project) {
+              const project = reg.get(String(source.project));
+              need(project, '没有这个工程');
+              info = Blank.engineInfo(project.gameDir);
+            } else if (source) {
+              need(ctx.canConfigure(), '只有管理员能从这台电脑上的文件夹拷引擎');
+              const selected = String(source.path || '').trim().replace(/^["']|["']$/g, '');
+              need(selected, '请选择 RPG Maker MZ 的 newdata 文件夹或一个 MZ 工程');
+              info = Blank.engineInfo(selected);
+            } else if (cached.ok) {
+              info = cached;
+            } else {
+              const installed = installedEngines()[0];
+              need(installed, '本机还没有默认 MZ 引擎。首次创建时请选择 MZ 的 newdata 文件夹或已有的 MZ 工程。');
+              info = Blank.installEngine(installed.dir, engineHome());
+            }
+            need(info.ok, info.error);
+            if (source && b.saveDefault && !cached.ok && ctx.canConfigure()) {
+              const saved = Blank.installEngine(info.dir, engineHome());
+              need(saved.ok, saved.error);
+              if (!b.copyAssets) info = saved;
+            }
+            r = Blank.createGame(path.join(reg.dir(), id), {
+              title, engineDir: info.dir, copyAssets: !!source && !!b.copyAssets, hero: String(b.hero || '').trim().slice(0, 20) || '主角',
+            });
+          }
           catch (err) { throw new UserError(err.message); }
           const project = reg.add({ id, name: String(b.name || '').trim() || r.title, gameDir: r.dir, mode: 'copy', source: '新建（引擎：' + info.dir + '）' });
           return { project, info: reg.inspectGame(r.dir), engine: { version: info.version, assets: r.assets }, view: view() };

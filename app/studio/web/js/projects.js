@@ -34,7 +34,7 @@ function drawProjSwitch() {
 }
 async function switchProject(id) {
   if (S.dirty && !confirm('改的台词还没保存，确定切换工程？')) return;
-  try { await api('projects/use', { id }); S.dirty = false; location.hash = '#/'; location.reload(); }
+  try { await api('projects/use', { id }); S.dirty = false; location.hash = '#/progress'; location.reload(); }
   catch (e) { toast(e.message, true); }
 }
 const fmtBytes = n => (n >= 1073741824 ? (n / 1073741824).toFixed(1) + ' GB' : n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB');
@@ -71,11 +71,11 @@ async function viewProjects(main, sub) {
         <div class="pc-path" title="${esc(p.gameDir)}">${p.builtin ? '内置工程 · ' : p.mode === 'inplace' ? '直接改原文件夹 · ' : '复制进系统 · '}${p.builtin ? '' : (p.hasBaseline ? '已记下原版 · ' : '还没有原版 · ')}${esc(p.gameDir)}</div>
       </div>
       <div class="pc-acts">
-        ${p.id === v.current ? (p.ok ? '<a class="tag" href="#/">打开编辑器</a>' : '') : `<button class="small ${p.ok ? 'primary' : ''}" data-use="${esc(p.id)}" ${p.ok ? '' : 'disabled'}>切换并打开</button>`}
+        ${p.id === v.current ? (p.ok ? '<a class="tag" href="#/progress">打开编辑器</a>' : '') : `<button class="small ${p.ok ? 'primary' : ''}" data-use="${esc(p.id)}" ${p.ok ? '' : 'disabled'}>切换并打开</button>`}
         ${p.builtin ? '' : moreMenu([{ id: 'pr-' + p.id, label: '改名' }, v.canImportFolder ? { id: 'pb-' + p.id, label: '指定原版' } : null, v.canImportFolder ? { id: 'pm-' + p.id, label: '合进新版本' } : null, { id: 'pe-' + p.id, label: '导出改动（zip）' }, { id: 'pd-' + p.id, label: p.mode === 'copy' ? '移除（连复制的文件一起删）' : '从列表里移除（原文件夹不动）', danger: true }])}
       </div>
     </div>`).join('')}</div>
-    <div class="section" id="newSec"><h2>新建游戏</h2><span class="dim">从零开始做一个 MZ 游戏：引擎从 RPG Maker MZ 自带的空白工程或者你已有的 MZ 游戏里拷</span></div>
+    <div class="section" id="newSec"><h2>新建游戏</h2><span class="dim">使用 MZ 引擎创建一张空地图和基础数据库</span></div>
     <div class="card importbox" id="newBox"><div class="loading">正在找引擎…</div></div>
     <div class="section" id="importSec"><h2>导入游戏</h2><span class="dim">RPG Maker MZ / MV 的工程或者部署好的游戏都行（要有 data 文件夹；只有 exe 的要先解包）</span></div>
     <div class="card importbox">
@@ -127,7 +127,7 @@ async function viewProjects(main, sub) {
     if (chosen && $('#fdPath')) $('#fdPath').value = chosen;
   };
   const err = m => { $('#imErr').innerHTML = m ? `<div class="err">${esc(m)}</div>` : ''; };
-  const done = r => { toast(`已导入「${r.project.name}」（${r.info.engine}，${r.info.maps} 张地图），已切换过去`); location.hash = '#/'; location.reload(); };
+  const done = r => { toast(`已导入「${r.project.name}」（${r.info.engine}，${r.info.maps} 张地图），已切换过去`); location.hash = '#/progress'; location.reload(); };
   const sendZip = async file => {
     err('');
     if (!/\.zip$/i.test(file.name)) return err('只支持 zip（rar / 7z 先转成 zip，或者用「本机文件夹」导入）');
@@ -158,52 +158,65 @@ async function viewProjects(main, sub) {
     try { done(await api('projects/folder', { path: $('#fdPath').value, name: $('#fdName').value, mode: $('input[name=fdMode]:checked').value })); }
     catch (e) { err(e.message); b.disabled = false; b.textContent = '导入'; }
   };
-  mountNewGame($('#newBox'), v);
+  mountNewGame($('#newBox'));
   if (sub === 'import') { $('#importSec').scrollIntoView({ block: 'start' }); }
   if (sub === 'new') { $('#newSec').scrollIntoView({ block: 'start' }); }
 }
 
-// 新建游戏：选引擎来源（找到的 RPG Maker MZ / 列表里的 MZ 游戏 / 别的文件夹），要不要连素材一起拷
-async function mountNewGame(box, v) {
+async function mountNewGame(box) {
   let eng;
   try { eng = await api('projects/engines'); } catch (e) { box.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
   if (!box.isConnected) return;
   const srcs = [
-    ...eng.installs.map((x, i) => ({ key: 'i' + i, label: x.label, meta: (x.version ? 'v' + x.version + ' · ' : '') + x.path, engine: { path: x.path }, assets: true, newdata: true })),
-    ...eng.games.map(x => ({ key: 'g' + x.project, label: x.label, meta: (x.version ? 'MZ ' + x.version + ' · ' : '') + '只拷引擎，素材是那个游戏的', engine: { project: x.project }, assets: false })),
+    ...(eng.default ? [{ key: 'default', label: '默认 RPG Maker MZ', meta: eng.default.version }] : []),
+    ...eng.installs.map((x, i) => ({ key: 'i' + i, label: x.label, meta: x.path, engine: { path: x.path } })),
+    ...eng.games.map(x => ({ key: 'g' + x.project, label: x.label, meta: x.version ? 'MZ ' + x.version : '', engine: { project: x.project } })),
   ];
+  const available = srcs.length || eng.canBrowse;
   box.innerHTML = `<div class="fgrid">
       <label for="ngTitle">游戏名</label><input id="ngTitle" maxlength="60" placeholder="比如：孤独之旅">
       <label for="ngHero">主角叫什么</label><input id="ngHero" maxlength="20" placeholder="不填就叫「主角」，以后在「人物」里改">
-      <span>引擎从哪拷</span><div class="imodes" id="ngSrcs">
-        ${srcs.map((s, i) => `<label class="switch"><input type="radio" name="ngSrc" value="${esc(s.key)}" ${i === 0 ? 'checked' : ''}><span><b>${esc(s.label)}</b> <span class="faint">${esc(s.meta)}</span></span></label>`).join('')}
-        ${eng.canBrowse ? `<label class="switch"><input type="radio" name="ngSrc" value="path" ${srcs.length ? '' : 'checked'}><span>别的文件夹（RPG Maker MZ 的 newdata，或者任何 MZ 游戏）</span></label>
-          <div class="folder-input" id="ngPathRow" ${srcs.length ? 'hidden' : ''}><input id="ngPath" placeholder="比如 D:\\Steam\\steamapps\\common\\RPG Maker MZ\\newdata"><button id="ngBrowse" type="button">浏览文件夹…</button></div>` : ''}
-      </div>
-      <span>素材</span><label class="switch"><input type="checkbox" id="ngAssets"><span>连图块、行走图、声音一起拷（RPG Maker 自带的空白工程推荐；别人的游戏别拷）</span></label>
     </div>
-    <div class="fnote">不拷素材也能直接跑：窗口、按钮会画几张朴素的占位图，地图是空的。之后在「导入素材」里放你自己的图，「图块集」里设通行。</div>
-    ${!srcs.length && !eng.canBrowse ? '<div class="warnline">没找到能用的引擎：先导入一个 MZ 游戏。</div>' : ''}
-    <div class="edbar"><button class="primary" id="ngGo">新建并打开</button></div><div id="ngErr"></div>`;
-  const pick = () => { const r = $('input[name=ngSrc]:checked', box); return r ? r.value : ''; };
+    <p class="fnote" id="ngEngineStatus"></p>
+    ${available && (srcs.length > 1 || eng.canBrowse || !eng.default) ? `<details ${eng.default ? '' : 'open'}>
+      <summary>引擎选项</summary>
+      <div class="imodes">
+        ${srcs.map((s, i) => `<label class="switch"><input type="radio" name="ngSrc" value="${esc(s.key)}" ${i === 0 ? 'checked' : ''}><span><b>${esc(s.label)}</b> <span class="faint">${esc(s.meta)}</span></span></label>`).join('')}
+        ${eng.canBrowse ? `<label class="switch"><input type="radio" name="ngSrc" value="path" ${srcs.length ? '' : 'checked'}><span>选择本机的 RPG Maker MZ 空白工程或已有 MZ 工程</span></label>
+          <div class="folder-input" id="ngPathRow" ${srcs.length ? 'hidden' : ''}><input id="ngPath" placeholder="比如 D:\\Steam\\steamapps\\common\\RPG Maker MZ\\newdata"><button id="ngBrowse" type="button">浏览文件夹…</button></div>` : ''}
+        <label class="switch" id="ngAssetsRow" hidden><input type="checkbox" id="ngAssets"><span>同时导入此来源的基础素材</span></label>
+      </div>
+    </details>` : ''}
+    <div class="edbar"><button type="button" class="primary" id="ngGo" ${available ? '' : 'disabled'}>新建并打开</button></div><div id="ngErr"></div>`;
+  const pick = () => $('input[name=ngSrc]:checked', box)?.value || 'default';
   const sync = () => {
-    const k = pick(), s = srcs.find(x => x.key === k);
+    const k = pick();
+    const selected = srcs.find(s => s.key === k);
+    const description = $('#ngEngineStatus', box);
+    if (!available) description.textContent = '本机还没有默认 MZ 引擎。导入一个 MZ 工程后即可选择它的引擎。';
+    else if (k === 'default') description.textContent = '默认 RPG Maker MZ' + (eng.default?.version ? ' ' + eng.default.version : '');
+    else if (eng.canBrowse && !eng.default) description.textContent = '首次选择引擎后，系统会保存运行文件，供以后直接新建空白游戏。';
+    else description.textContent = '本次使用' + (selected ? '「' + selected.label + '」的引擎。' : '选定文件夹中的 MZ 引擎。');
     if ($('#ngPathRow', box)) $('#ngPathRow', box).hidden = k !== 'path';
-    $('#ngAssets', box).checked = s ? !!s.assets : /newdata/i.test(($('#ngPath', box) || {}).value || '');
+    if ($('#ngAssetsRow', box)) $('#ngAssetsRow', box).hidden = k === 'default';
+    if ($('#ngAssets', box)) $('#ngAssets', box).checked = false;
   };
   $$('input[name=ngSrc]', box).forEach(r => r.onchange = sync);
   sync();
   if ($('#ngBrowse', box)) $('#ngBrowse', box).onclick = async () => { const c = await browseGameFolder($('#ngPath', box).value.trim()); if (c) { $('#ngPath', box).value = c; sync(); } };
   $('#ngGo', box).onclick = async () => {
-    const k = pick(), s = srcs.find(x => x.key === k);
-    const engine = s ? s.engine : { path: ($('#ngPath', box) || {}).value || '' };
+    const k = pick();
+    const engine = k === 'path' ? { path: $('#ngPath', box).value } : srcs.find(s => s.key === k)?.engine;
     const b = $('#ngGo', box);
     $('#ngErr', box).innerHTML = '';
     b.disabled = true; b.textContent = '正在新建…';
     try {
-      const r = await api('projects/new', { title: $('#ngTitle', box).value, hero: $('#ngHero', box).value, engine, copyAssets: $('#ngAssets', box).checked });
+      const r = await api('projects/new', {
+        title: $('#ngTitle', box).value, hero: $('#ngHero', box).value, engine,
+        copyAssets: !!engine && !!$('#ngAssets', box)?.checked, saveDefault: !!engine && !eng.default && eng.canBrowse,
+      });
       toast(`已新建「${r.project.name}」（MZ ${r.engine.version || ''}），已切换过去`);
-      location.hash = '#/'; location.reload();
+      location.hash = '#/progress'; location.reload();
     } catch (e) { $('#ngErr', box).innerHTML = `<div class="err">${esc(e.message)}</div>`; b.disabled = false; b.textContent = '新建并打开'; }
   };
 }

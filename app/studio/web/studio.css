@@ -72,44 +72,48 @@ body>header{flex:none;display:flex;align-items:center;gap:12px;padding:8px 14px;
 #main{min-width:0;min-height:0;overflow:auto;position:relative}
 #side{border-left:1px solid var(--line);background:var(--panel);min-height:0;overflow:auto}
 
-/* 左栏：常用制作入口、按需工具和当前浏览列表 */
-.nav-browser{display:flex;flex-direction:column;flex:1;min-height:145px;border-top:1px solid var(--line)}
-.nav-browser-heading{display:flex;align-items:baseline;gap:8px;padding:9px 12px 0}
-.nav-browser-heading h2{flex:none;font-size:12.5px;font-weight:650}
-.nav-browser-heading span{font-size:11.5px;color:var(--ink2)}
-.navfilter{padding:5px 10px}
-.navfilter input{width:100%;padding:5px 9px;font-size:12.5px}
+/* 左栏：创作中心、素材与玩法、地图和公共事件列表 */
+.nav-browser{display:flex;flex-direction:column;flex:1;min-height:174px;border-top:1px solid var(--line)}
+.nav-browser-heading{display:flex;align-items:baseline;flex-wrap:wrap;column-gap:8px;padding:9px 12px 0}
+.nav-browser-heading h2{flex:none;font-size:15px;font-weight:650}
+.nav-browser-heading span{font-size:13px;color:var(--ink2)}
+.navfilter{padding:6px 10px}
+.navfilter input{width:100%;padding:5px 9px;font-size:14px}
 .navlist{flex:1;min-height:0;overflow:auto;scrollbar-gutter:stable;padding:2px 6px 6px}
-.nav-empty{padding:8px;color:var(--ink2);font-size:13px}
+.nav-empty{padding:8px;color:var(--ink2);font-size:14px}
 .nav-actions{padding:0 10px 5px}
 .nav-action-row{display:flex;flex-wrap:wrap;gap:6px}
-.navlinks{display:grid;gap:7px;flex:none;padding:9px 10px 7px}
-.navlinks h2{padding:1px 4px 5px;font-size:12px;font-weight:650;color:var(--ink2)}
+.nav-action-row button{min-height:34px;font-size:14px}
+.navlinks{display:grid;gap:8px;flex:none;padding:10px 10px 8px}
+.navlinks h2{padding:0 5px 6px;font-size:17px;font-weight:650}
 .nav-work-heading{display:flex;align-items:center;justify-content:space-between}
 .nav-work-heading #navClose{display:none}
-.nav-groups{display:grid;gap:1px;max-height:min(34vh,230px);overflow:auto;border-top:1px solid var(--line2);padding-top:4px}
-.navlinks summary{display:flex;align-items:center;gap:7px;min-height:30px;padding:3px 6px;border-radius:6px;list-style:none;cursor:pointer;font-size:12.5px;font-weight:600}
+.nav-groups{display:grid;gap:2px;border-top:1px solid var(--line2);padding-top:5px}
+.navlinks summary{display:flex;align-items:center;gap:8px;min-height:38px;padding:4px 8px;border-radius:8px;list-style:none;cursor:pointer;font-size:16px;font-weight:600}
 .navlinks summary::-webkit-details-marker{display:none}
-.navlinks summary::before{content:"";width:5px;height:5px;flex:none;border-right:1px solid;border-bottom:1px solid;transform:rotate(-45deg);color:var(--ink2)}
+.navlinks summary::before{content:"";width:6px;height:6px;flex:none;border-right:1px solid;border-bottom:1px solid;transform:rotate(-45deg);color:var(--ink2)}
 .navlinks details[open]>summary::before{transform:rotate(45deg)}
 .navlinks summary:hover,.navlinks details[open]>summary{background:var(--raise)}
-.navlinks summary small{margin-left:auto;font-weight:400}
-.navsub{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px}
-.navlinks :is(a,button){display:flex;align-items:center;justify-content:space-between;gap:4px;min-height:30px;padding:3px 7px;border:1px solid transparent;border-radius:6px;background:transparent;color:var(--ink);text-align:left;font-size:13px}
+.navlinks summary small{margin-left:auto;font-weight:400;text-align:right}
+.navsub{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px}
+.navsub .nav-full{grid-column:1/-1}
+.nav-groups .navsub{padding:3px 0}
+.nav-authoring{margin-top:4px}
+.navlinks :is(a,button){display:flex;align-items:center;justify-content:space-between;gap:4px;min-height:36px;padding:4px 8px;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--ink);text-align:left;font-size:16px;line-height:1.35;white-space:normal}
 .navlinks :is(a,button):hover{background:var(--raise)}
 .navlinks :is(a,button).on{background:#1c2633;color:#fff;box-shadow:inset 2px 0 0 var(--acc)}
-.navlinks small{font-size:11.5px;color:var(--ink2);line-height:1.35}
-.nav-primary{gap:4px;margin-bottom:3px}
-.nav-primary :is(a,button){min-height:46px;flex-direction:column;justify-content:center;align-items:flex-start;gap:0;background:var(--field);border-color:var(--line2);font-weight:600}
-.nav-primary small{font-weight:400}
-.navlinks a em{font-style:normal;font-size:11px;line-height:18px;color:var(--ink2);background:var(--field);border-radius:999px;padding:0 5px}
+.navlinks small{font-size:13px;color:var(--ink2);line-height:1.35}
+.navlinks .nav-workspace{min-height:62px;flex-direction:column;align-items:flex-start;justify-content:center;gap:2px;padding:8px 11px;background:#152232;border-color:#2f4c68;color:#b7ddfa;font-size:18px;font-weight:650}
+.navlinks .nav-workspace:hover,.navlinks .nav-workspace.on{background:#1c3046;border-color:var(--acc)}
+.nav-workspace small{font-weight:400}
+.navlinks a em{font-style:normal;font-size:12px;line-height:20px;color:var(--ink2);background:var(--field);border-radius:999px;padding:0 6px}
 .navlinks a.on em{color:#d5e4f2;background:#243140}
-.tree a,.celist a{display:flex;align-items:center;gap:6px;padding:4px 8px;border-radius:7px;color:var(--ink);font-size:13px;min-height:30px}
+.tree a,.celist a{display:flex;align-items:center;gap:6px;padding:4px 8px;border-radius:7px;color:var(--ink);font-size:15px;min-height:34px}
 .tree a:hover,.celist a:hover{background:var(--raise)}
 .tree a.on,.celist a.on{background:#1c2633;box-shadow:inset 2px 0 0 var(--acc)}
 .tree a .nm,.celist a .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tree a .id,.celist a .id{color:var(--ink3);font-size:11.5px;min-width:22px;text-align:right}
-.tree a .ct{font-size:11px;color:var(--ink3);white-space:nowrap}
+.tree a .id,.celist a .id{color:var(--ink2);font-size:12px;min-width:22px;text-align:right}
+.tree a .ct,.celist a .ct{font-size:12px;color:var(--ink2);white-space:nowrap}
 .tree a .ct i{font-style:normal;color:var(--c-say)}
 .tree .kid{padding-left:14px;border-left:1px solid var(--line2);margin-left:14px}
 .tree .tw{width:14px;height:14px;flex:none;display:inline-flex;align-items:center;justify-content:center;color:var(--ink3);font-size:9px;border:0;background:none;padding:0}
@@ -884,7 +888,7 @@ dialog.dlg-impact{width:min(720px,calc(100vw - 24px))}
 .pw-maps button{border-radius:999px;padding:3px 11px;font-size:12.5px}
 .pw-maps button.on{background:#1c2633;border-color:var(--acc);color:var(--ink)}
 .pw-maps select{padding:3px 8px;font-size:12.5px;max-width:220px}
-.pw-placing{flex-basis:100%;margin:0}
+.pw-placing{margin:0}
 .pw-orderbtn{margin-left:auto}
 .pw-orderbtn.on{border-color:var(--acc);background:#1c2633}
 /* 事件顺序 */

@@ -110,6 +110,7 @@ function setTab(t) {
   drawNav();
 }
 function chooseNavTab(tab) {
+  $('#navlinks details[open]')?.removeAttribute('open');
   setTab(tab);
   if (tab !== 'maps' || ['map', 'event'].includes(route().name)) return;
   const root = S.maps.filter(m => !m.parentId).sort((a, b) => a.order - b.order)[0];
@@ -166,14 +167,19 @@ function setNavOpen(open) {
   $('#navToggle').setAttribute('aria-expanded', String(open));
 }
 function markNavLinks(r) {
-  const key = r.name === 'names' ? r.a : r.name === 'event' ? 'map' : r.name;
+  const ce = r.name === 'ce' ? S.ces?.find(entry => entry.id === Number(r.a)) : null;
+  const key = r.name === 'names' ? r.a : r.name === 'event' ? 'map' :
+    r.name === 'plugins' && r.a === 'market' && r.b === portraitPluginId ? 'animated-portrait' :
+    ce?.isScene ? 'scenes' : ce?.isSettlement ? 'settlements' : r.name;
+  if (key === 'ce' && S.tab !== 'ces') setTab('ces');
   $$('#navlinks [data-k]').forEach(entry => {
     const on = entry.dataset.k === key;
     entry.classList.toggle('on', on);
     if (on) {
       entry.setAttribute('aria-current', 'page');
       const group = entry.closest('details');
-      if (group && r.name !== 'home') group.open = true;
+      if (!group) $('#navlinks details[open]')?.removeAttribute('open');
+      else if (r.name !== 'home' && r.name !== 'projects') group.open = true;
     } else entry.removeAttribute('aria-current');
   });
 }

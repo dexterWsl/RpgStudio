@@ -1,7 +1,6 @@
 'use strict';
 // 新建一个空白的 RPG Maker MZ 游戏
-//   引擎（js/ 里的运行脚本）从别处拷：RPG Maker MZ 自带的空白工程（newdata）或者你已经有的一个 MZ 游戏。
-//   编辑器本身不带引擎和素材——它们不是这个仓库的东西。
+//   新游戏可用本机保存的默认 MZ 引擎，也可以选自己的 RPG Maker MZ 空白工程或已有游戏。
 //   数据库（data/*.json）在这里从零生成：一个角色、一个职业、必需的技能 / 状态、一张空地图、系统设置（中文用语）。
 //   不拷素材时，窗口皮肤 / 图标 / 触屏按钮画几张朴素的占位图，游戏能直接跑起来，之后用「导入素材」换掉。
 //
@@ -13,7 +12,7 @@ const { rmStringify } = require('./store.js');
 const Maps = require('./maps.js');
 const { canvas, encodePng } = require('../lib/png.js');
 
-const ENGINE_FILES = ['js/rmmz_core.js', 'js/main.js'];
+const ENGINE_FILES = ['js/main.js', ...['core', 'managers', 'objects', 'scenes', 'sprites', 'windows'].map(name => 'js/rmmz_' + name + '.js')];
 const SKIP_COPY = /(^|[\\/])(save|backups?|\.git|node_modules|Thumbs\.db|desktop\.ini|\.DS_Store)$/i;
 
 // ---------- 引擎从哪来 ----------
@@ -22,12 +21,40 @@ function engineInfo(dir) {
   const root = path.resolve(String(dir || ''));
   const has = f => fs.existsSync(path.join(root, f));
   if (has('js/rpg_core.js') || has('www/js/rpg_core.js')) return { ok: false, error: '这是 MV 的游戏。新建游戏现在只支持用 MZ 的引擎' };
-  const miss = ENGINE_FILES.filter(f => !has(f));
+  const main = path.join(root, 'js/main.js');
+  let bootstrap = '';
+  try { bootstrap = fs.readFileSync(main, 'utf8'); } catch { }
+  const libraries = [...new Set(Array.from(bootstrap.matchAll(/["'](js\/libs\/[\w.-]+)["']/g), match => match[1]))];
+  const files = [...ENGINE_FILES, ...libraries];
+  const miss = files.filter(file => {
+    try { const stat = fs.statSync(path.join(root, file)); return !stat.isFile() || stat.size === 0; }
+    catch { return true; }
+  });
   if (miss.length) return { ok: false, error: '这里找不到 MZ 的运行脚本（' + miss.join('、') + '）' };
+  if (!libraries.length) return { ok: false, error: '无法读取 MZ 的启动脚本或运行库' };
   let version = '';
   try { const m = /v(\d+\.\d+\.\d+)/.exec(fs.readFileSync(path.join(root, 'js/rmmz_core.js'), 'utf8').slice(0, 400)); version = m ? m[1] : ''; } catch { }
   const assets = ['img/system', 'img/tilesets', 'img/characters'].filter(has);
-  return { ok: true, dir: root, version, assets, isNewdata: /newdata$/i.test(root) || (!has('data/Map001.json') && has('img/tilesets')) };
+  return { ok: true, dir: root, version, assets, files, isNewdata: /newdata$/i.test(root) || (!has('data/Map001.json') && has('img/tilesets')) };
+}
+
+// 本地默认引擎只保存原生运行文件。已有可用的默认版本时继续使用它。
+function installEngine(source, dest) {
+  const current = engineInfo(dest);
+  if (current.ok) return current;
+  const engine = engineInfo(source);
+  if (!engine.ok) throw new Error(engine.error);
+  const runtime = engine.files.map(file => {
+    const contents = fs.readFileSync(path.join(engine.dir, file));
+    if (!contents.length) throw new Error('MZ 运行文件为空：' + file);
+    return [file, contents];
+  });
+  for (const [file, contents] of runtime) {
+    const target = path.join(dest, file);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, contents);
+  }
+  return engineInfo(dest);
 }
 
 // RPG Maker MZ 装在哪：Steam 版 / 官网版的常见位置（只在 Windows 上找）
@@ -308,4 +335,4 @@ function createGame(dest, o) {
   }
 }
 
-module.exports = { createGame, engineInfo, findRpgMakerMZ, blankData, windowSkin, buttonSet };
+module.exports = { createGame, engineInfo, installEngine, findRpgMakerMZ, blankData, windowSkin, buttonSet };

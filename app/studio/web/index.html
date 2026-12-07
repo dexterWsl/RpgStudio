@@ -31,53 +31,54 @@
 </header>
 
 <div class="shell noside" id="shell">
-  <nav id="nav" aria-label="制作菜单">
+  <nav id="nav" aria-label="创作导航">
     <div class="navlinks" id="navlinks">
       <section aria-labelledby="navWorkLabel">
         <div class="nav-work-heading">
-          <h2 id="navWorkLabel">制作内容</h2>
-          <button type="button" class="quiet small" id="navClose" aria-label="关闭制作菜单">关闭</button>
+          <h2 id="navWorkLabel">创作中心</h2>
+          <button type="button" class="quiet small" id="navClose" aria-label="关闭创作导航">关闭</button>
         </div>
-        <div class="navsub nav-primary">
-          <button type="button" data-tab="maps" data-k="map" id="navMaps" aria-controls="navBrowser" aria-pressed="true"><span>地图与事件</span><small>画地图、放交互</small></button>
-          <a href="#/people" data-k="people"><span>人物与立绘</span><small>建角色、换造型</small></a>
-          <a href="#/scenes" data-k="scenes"><span>场景与台词</span><small>写剧情、编排演出</small></a>
-          <a href="#/opening" data-k="opening"><span>游戏开场</span><small>起名、序章、接管点</small></a>
-        </div>
-        <div class="navsub">
-          <a href="#/progress" data-k="progress" title="按章节或天数安排事件先后">剧情进度</a>
+        <a class="nav-workspace" href="#/progress" data-k="progress" aria-labelledby="navProgressName" aria-describedby="navProgressHint">
+          <span id="navProgressName">剧情进度</span><small id="navProgressHint">写剧情、安排场景和地图事件</small>
+        </a>
+        <div class="navsub nav-authoring">
+          <a href="#/scenes" data-k="scenes">场景与台词</a>
+          <button type="button" data-tab="maps" data-k="map" id="navMaps" aria-controls="navBrowser" aria-pressed="true">地图与事件</button>
+          <a href="#/opening" data-k="opening">游戏开场</a>
           <button type="button" data-tab="ces" data-k="ce" aria-controls="navBrowser" aria-pressed="false" title="管理多个事件共用的逻辑">公共事件</button>
         </div>
       </section>
       <div class="nav-groups">
         <details name="studio-nav">
-          <summary><span>玩法与规则</span><small>任务、奖励、进度条件</small></summary>
+          <summary><span>素材中心</span><small>图片、声音、角色</small></summary>
           <div class="navsub">
-            <a href="#/quests" data-k="quests">任务</a>
-            <a href="#/games" data-k="games">小游戏</a>
-            <a href="#/inventory" data-k="inventory">物品与装备</a>
-            <a href="#/gallery" data-k="gallery">回想房</a>
-            <a href="#/names/var" data-k="var" title="记录数值，或用变量组汇总多个条件">数值与变量组 <em id="nVar"></em></a>
-            <a href="#/names/switch" data-k="switch">开关 <em id="nSw"></em></a>
-            <a href="#/settlements" data-k="settlements" title="把任务奖励等一组效果放在一起复用">结算组</a>
-          </div>
-        </details>
-        <details name="studio-nav">
-          <summary><span>素材与工具</span><small>导入、加工、分类</small></summary>
-          <div class="navsub">
-            <a href="#/assets" data-k="assets">导入素材</a>
+            <a href="#/assets" data-k="assets">素材库与导入</a>
+            <a href="#/people" data-k="people">人物与立绘</a>
             <a href="#/tilesets" data-k="tilesets">图块集</a>
             <a href="#/sprites" data-k="sprites">小人库</a>
             <a href="#/tools" data-k="tools">图片工具</a>
+            <a href="#/plugins/market/RpgStudio_AnimatedPortrait" data-k="animated-portrait">动态立绘</a>
           </div>
         </details>
         <details name="studio-nav">
-          <summary><span>设置与交付</span><small>标题、检查、导出</small></summary>
+          <summary><span>玩法与数据</span><small>变量、物品、任务</small></summary>
+          <div class="navsub">
+            <a class="nav-full" href="#/names/var" data-k="var" title="记录数值，或用变量组汇总多个条件">变量与变量组 <em id="nVar"></em></a>
+            <a href="#/names/switch" data-k="switch">开关 <em id="nSw"></em></a>
+            <a href="#/inventory" data-k="inventory">物品与装备</a>
+            <a href="#/quests" data-k="quests">任务</a>
+            <a href="#/settlements" data-k="settlements" title="把任务奖励等一组效果放在一起复用">结算组</a>
+            <a href="#/games" data-k="games">小游戏</a>
+            <a href="#/gallery" data-k="gallery">回想房</a>
+          </div>
+        </details>
+        <details name="studio-nav">
+          <summary><span>设置与交付</span><small>检查、导出</small></summary>
           <div class="navsub">
             <a href="#/system" data-k="system" title="游戏标题、标题画面、音乐和游戏菜单">游戏设置</a>
             <a href="#/check" data-k="check">结构检查</a>
             <a href="#/" data-k="home">工程概览</a>
-            <a href="#/projects" data-k="projects">工程管理与导出</a>
+            <a href="#/projects" data-k="projects">工程与导出</a>
             <a href="#/plugins" data-k="plugins">插件</a>
             <button type="button" id="setBtn" title="编辑器采用的工程配置和图片编号">编辑器设置</button>
           </div>

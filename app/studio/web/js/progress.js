@@ -181,6 +181,7 @@ async function viewProgress(main, key) {
   main.innerHTML = `<div class="page progpage ${listMode ? '' : 'wsmode'}">
     <div class="titlebar"><h1>剧情进度</h1><span class="tag" title="这套分法是怎么来的">${PSOURCE[PROG.source] || ''}</span><span class="sp"></span>
       <button class="primary small" id="progNew">＋ 新建场景</button>
+      ${!listMode && S.maps.length ? '<button type="button" class="small" id="progPlace">放入已有场景</button>' : ''}
       ${noAxis ? '' : `<div class="seg" id="progView"><button data-pv="map" class="${listMode ? '' : 'on'}">地图</button><button data-pv="list" class="${listMode ? 'on' : ''}">列表</button></div>`}
       <button class="small" id="progSet">${can ? '设置' : '看设置'}</button></div>
     <div class="meta"><span>${desc}</span>${tl && tl.advances.length ? `<span>${tl.advances.length} 处用加减推进</span>` : ''}</div>
@@ -191,6 +192,21 @@ async function viewProgress(main, key) {
   $$('[data-pv]', main).forEach(b => b.onclick = () => { location.hash = b.dataset.pv === 'list' ? '#/progress/list' : '#/progress'; });
   $('#progSet').onclick = () => progressSettings();
   $('#progNew').onclick = () => sceneDialog({});
+  const placeButton = $('#progPlace', main);
+  if (placeButton) placeButton.onclick = async () => {
+    placeButton.disabled = true;
+    try {
+      const { scenes } = await api('scenes');
+      if (!placeButton.isConnected) return;
+      if (!scenes.length) { toast('场景库还是空的，先新建一个场景。'); return; }
+      const choices = new Map(scenes.map(s => [s.id + ' · ' + s.name, s]));
+      const scene = choices.get(await chooseDialog('选择要放到地图上的场景', [...choices.keys()]));
+      if (!scene || !placeButton.isConnected) return;
+      PW.placing = { id: scene.id, name: scene.name };
+      showWorkspacePlacement();
+    } catch (error) { toast(error.message, true); }
+    finally { placeButton.disabled = false; }
+  };
   const body = $('#tlBody');
   if (noAxis && listMode) {
     body.innerHTML = startCardHtml() || `<div class="empty">这个游戏没认出按天或者按章节推进的变量，现在按地图看。管理员可以在「设置」里选一个天数 / 进度变量。</div>`;
@@ -220,6 +236,7 @@ async function drawWorkspace(body, noAxis) {
     <section class="pw-main">
       ${noAxis ? startCardHtml() : ''}
       <div class="pw-maps" id="pwMaps"></div>
+      <div class="warnline pw-placing" id="pwPlacement" hidden><span role="status"></span> <button type="button" class="linkbtn" id="pwStopPlace">取消放置</button></div>
       <div class="pw-stage"><div class="pw-mapbox" id="pwMap"><div class="loading">正在读取地图…</div></div><aside class="pw-side" id="pwSide" hidden></aside></div>
       <div id="pwOff"></div>
     </section>
@@ -227,8 +244,16 @@ async function drawWorkspace(body, noAxis) {
   $$('[data-pslot]', body).forEach(b => b.onclick = () => setStage({ seg: S.stage.seg, slot: Number(b.dataset.pslot) }));
   if ($('#pwAddSeg', body)) $('#pwAddSeg', body).onclick = () => addSegDialog();
   if ($('#pwPlay', body)) $('#pwPlay', body).onclick = () => playFromStage();
+  $('#pwStopPlace', body).onclick = () => { PW.placing = null; showWorkspacePlacement(); };
   bindStartCard(body);
   await refreshWorkspace(true);
+}
+function showWorkspacePlacement() {
+  const status = $('#pwPlacement');
+  status.hidden = !PW.placing || !PW.map;
+  const when = progAxis() ? stageText() : '';
+  $('[role="status"]', status).textContent = status.hidden ? '' :
+    (PW.placing.hint || `点地图上的空格子，放入场景「${PW.placing.name}」${when ? '（' + when + '）' : ''}。`);
 }
 // ---------- 从零开始分阶段（还没有按天 / 按章节推进的游戏） ----------
 function startCardHtml() {
@@ -378,6 +403,7 @@ async function refreshWorkspace(remount, dayChanged) {
   if ($('#pwOrderBtn')) $('#pwOrderBtn').onclick = () => { PW.orderOpen = !PW.orderOpen; try { localStorage.setItem('studio.pworder', PW.orderOpen ? '1' : '0'); } catch { } PW.sel = null; if (ME && ME.embed) { ME.embed.selected = null; layoutEvents(); } $('#pwOrderBtn').classList.toggle('on', PW.orderOpen); drawSide(); drawOffMap(); };
   $$('[data-pmap]').forEach(b => b.onclick = () => pickWorkspaceMap(Number(b.dataset.pmap)));
   $('#pwAll').onchange = e => { if (e.target.value) pickWorkspaceMap(Number(e.target.value)); };
+  showWorkspacePlacement();
   const mounted = typeof ME !== 'undefined' && ME && ME.embed && ME.id === PW.map && $('#pwMap .mapembed');
   if (remount || !mounted) await mountWorkspaceMap();
   else { ME.embed.selected = PW.sel && PW.sel.map === ME.id ? PW.sel.ev : null; ME.embed.marks = marksFor(ME.id); layoutEvents(); }
@@ -392,7 +418,8 @@ async function pickWorkspaceMap(id) {
 }
 async function mountWorkspaceMap() {
   const box = $('#pwMap');
-  if (!box || !PW.map) return;
+  if (!box) return;
+  if (!PW.map) { box.innerHTML = '<div class="empty">先新建一张地图，就可以在地图上放场景。</div>'; return; }
   await viewMap(box, PW.map, 'events', {
     embed: true, showOff: PW.showOff, selected: PW.sel ? PW.sel.ev : null, marks: marksFor(PW.map),
     tools: `<span class="sp" style="flex:1"></span>${progAxis() ? `<label class="pw-tog"><input type="checkbox" id="pwShowOff" ${PW.showOff ? 'checked' : ''}> 也画这时不在的事件</label>` : ''}<label class="pw-tog"><input type="checkbox" id="pwLbl" ${S.labels ? 'checked' : ''}> 事件名</label><a class="small" href="#/map/${PW.map}">去地图页</a>`,
@@ -407,8 +434,6 @@ async function mountWorkspaceMap() {
       else sceneDialog({ place });
     },
   });
-  if (PW.placing) $('#pwMaps').insertAdjacentHTML('afterbegin', `<div class="warnline pw-placing">${PW.placing.hint ? esc(PW.placing.hint) : `点地图上的空格子，把场景「${esc(PW.placing.name)}」放在${esc(stageText())}。`}<button type="button" class="linkbtn" id="pwStopPlace">不放了</button></div>`);
-  if ($('#pwStopPlace')) $('#pwStopPlace').onclick = () => { PW.placing = null; refreshWorkspace(false); };
 }
 function hideWorkspaceSide() { const s = $('#pwSide'); if (s) { s.hidden = true; s.innerHTML = ''; s.parentElement.classList.remove('withside'); } }
 // 右边：点中了事件就显示事件；没点中、开着「事件顺序」就显示这一天的事件顺序
