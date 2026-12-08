@@ -1,0 +1,4 @@
+[
+null,
+{"id":1,"name":"核验出发准备","list":[{"code":108,"indent":0,"parameters":["<RpgStudioSettlement>"]},{"code":111,"indent":0,"parameters":[12,"$gameSwitches.value(1) && $gameSwitches.value(2) && $gameSwitches.value(3)"]},{"code":121,"indent":1,"parameters":[4,4,0]},{"code":0,"indent":1,"parameters":[]},{"code":412,"indent":0,"parameters":[]},{"code":0,"indent":0,"parameters":[]}],"trigger":0,"switchId":1}
+]

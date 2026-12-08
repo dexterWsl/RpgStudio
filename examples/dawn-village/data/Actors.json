@@ -1,0 +1,5 @@
+[
+null,
+{"id":1,"battlerName":"勇者亚伦","characterIndex":0,"characterName":"$勇者亚伦","classId":1,"equips":[0,0,0,0,0],"faceIndex":0,"faceName":"","traits":[],"initialLevel":1,"maxLevel":99,"name":"亚伦","nickname":"晨曦勇者","note":"","profile":"立志守护晨曦村、踏上旅途的年轻剑士。"},
+{"id":2,"battlerName":"游侠艾琳","characterIndex":0,"characterName":"$游侠艾琳","classId":1,"equips":[0,0,0,0,0],"faceIndex":0,"faceName":"","traits":[],"initialLevel":1,"maxLevel":99,"name":"艾琳","nickname":"森之游侠","note":"","profile":"擅长远距离精准射击与林地侦察的见习游侠。"}
+]

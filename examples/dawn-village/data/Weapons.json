@@ -1,0 +1,5 @@
+[
+null,
+{"id":1,"name":"精钢长剑","iconIndex":97,"description":"传家宝箱中的锋利长剑，攻击 +12、敏捷 +2。","note":"","price":100,"etypeId":1,"params":[0,0,12,0,0,0,2,0],"traits":[],"animationId":0,"wtypeId":1},
+{"id":2,"name":"精铁猎弓","iconIndex":102,"description":"轻巧强劲的猎弓，攻击 +9、敏捷 +4。","note":"","price":60,"etypeId":1,"params":[0,0,9,0,0,0,4,0],"traits":[],"animationId":0,"wtypeId":1}
+]

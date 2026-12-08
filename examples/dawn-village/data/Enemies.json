@@ -1,0 +1,5 @@
+[
+null,
+{"id":1,"name":"翠林史莱姆","note":"栖息在晨曦村外林地的魔力史莱姆。","battlerName":"翠林史莱姆","battlerHue":0,"exp":20,"gold":35,"params":[55,0,17,4,4,4,25,5],"traits":[{"code":22,"dataId":0,"value":0.95}],"actions":[{"skillId":1,"rating":5,"conditionType":0,"conditionParam1":0,"conditionParam2":0}],"dropItems":[{"kind":1,"dataId":4,"denominator":1},{"kind":1,"dataId":1,"denominator":2},{"kind":1,"dataId":5,"denominator":3}]},
+{"id":2,"name":"荒原哥布林头目","note":"盘踞在试炼林地北侧古碑前的魔物头目。","battlerName":"荒原哥布林头目","battlerHue":0,"exp":60,"gold":120,"params":[185,0,19,6,6,6,30,8],"traits":[{"code":22,"dataId":0,"value":0.95}],"actions":[{"skillId":1,"rating":5,"conditionType":0,"conditionParam1":0,"conditionParam2":0}],"dropItems":[{"kind":1,"dataId":6,"denominator":1},{"kind":1,"dataId":1,"denominator":2},{"kind":1,"dataId":5,"denominator":2}]}
+]
