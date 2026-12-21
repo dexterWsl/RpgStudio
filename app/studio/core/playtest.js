@@ -11,11 +11,12 @@ const path = require('path');
 const mapEffects = require('./map-effects.js');
 const variableRules = require('./variable-rules.js');
 const layered = require('./layered-portrait.js');
-const overlayPlugins = [require('./games.js'), require('./quests.js'), require('./world-time.js'), require('./map-enemies.js'), require('./shop.js'), require('./directions.js'), require('./stage.js'), layered, require('./animated-portrait.js'), require('./page-conditions.js')];
+const overlayPlugins = [require('./games.js'), require('./quests.js'), require('./world-time.js'), require('./map-enemies.js'), require('./shop.js'), require('./directions.js'), require('./sprite-frames.js'), require('./stage.js'), layered, require('./animated-portrait.js'), require('./page-conditions.js'), require('./custom-menu.js')];
 
 const PLUGIN = 'RpgStudio_Playtest';
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8',
   '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.svg': 'image/svg+xml', '.ico': 'image/x-icon',
   '.ogg': 'audio/ogg', '.m4a': 'audio/mp4', '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.webm': 'video/webm', '.mp4': 'video/mp4',
   '.wasm': 'application/wasm', '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.otf': 'font/otf',
@@ -68,7 +69,7 @@ function createPlaytest(o) {
     const p = u.pathname;
     const m = /^\/play\/([^/]+)(\/.*)?$/.exec(p);
     if (!m) return false;
-    const send = (code, type, body, extra) => { res.writeHead(code, { 'content-type': type, 'cache-control': 'no-cache', ...(extra || {}) }); res.end(body); return true; };
+    const send = (code, type, body, extra) => { res.writeHead(code, { 'content-type': type, 'cache-control': 'no-store, no-cache, must-revalidate', pragma: 'no-cache', ...(extra || {}) }); res.end(body); return true; };
     if (req.method !== 'GET' && req.method !== 'HEAD') return send(405, 'text/plain; charset=utf-8', '只能看');
     if (decodeURIComponent(m[1]) !== o.id()) return send(409, 'text/html; charset=utf-8', '<meta charset="utf-8"><p style="font:16px sans-serif">编辑器已经切换到别的工程了，回编辑器重新点「试玩」。</p>');
     if (!m[2]) { res.writeHead(302, { location: p + '/' + (u.search || '') }); res.end(); return true; }
@@ -115,12 +116,12 @@ function createPlaytest(o) {
       let start = range[1] ? Number(range[1]) : Math.max(0, st.size - Number(range[2]));
       let end = range[1] && range[2] ? Math.min(Number(range[2]), st.size - 1) : st.size - 1;
       if (start > end || start >= st.size) return send(416, 'text/plain', '', { 'content-range': `bytes */${st.size}` });
-      res.writeHead(206, { 'content-type': type, 'content-length': end - start + 1, 'content-range': `bytes ${start}-${end}/${st.size}`, 'accept-ranges': 'bytes', 'cache-control': 'no-cache' });
+      res.writeHead(206, { 'content-type': type, 'content-length': end - start + 1, 'content-range': `bytes ${start}-${end}/${st.size}`, 'accept-ranges': 'bytes', 'cache-control': 'no-store, no-cache, must-revalidate', pragma: 'no-cache' });
       if (req.method === 'HEAD') return res.end(), true;
       fs.createReadStream(file, { start, end }).pipe(res);
       return true;
     }
-    res.writeHead(200, { 'content-type': type, 'content-length': st.size, 'accept-ranges': 'bytes', 'cache-control': 'no-cache' });
+    res.writeHead(200, { 'content-type': type, 'content-length': st.size, 'accept-ranges': 'bytes', 'cache-control': 'no-store, no-cache, must-revalidate', pragma: 'no-cache' });
     if (req.method === 'HEAD') return res.end(), true;
     fs.createReadStream(file).pipe(res);
     return true;

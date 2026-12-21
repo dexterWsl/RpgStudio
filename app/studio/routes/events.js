@@ -6,6 +6,7 @@ const { need, int, clone, END, blankPage, UserError } = require('../lib/util.js'
 const { TRIGGERS, PRIORITIES, CE_TRIGGERS } = require('../core/commands.js');
 const choicecond = require('../core/choicecond.js');
 const marks = require('../core/marks.js');
+const gameConfig = require('../core/game-config.js');
 const { isSettlement } = require('../core/settlements.js');
 const { freeEventId } = require('../core/maps.js');
 const { interactionList } = require('../core/npc.js');
@@ -21,6 +22,7 @@ module.exports = function (ctx) {
       outline: T.describer.outline(list, { mapId }),
       script: { editable: al.editable, reason: al.reason || '', text: al.text },
       mark: marks.get(list),
+      cursor: gameConfig.getPageCursor(list),
       commands: list.length,
     };
   }
@@ -46,6 +48,7 @@ module.exports = function (ctx) {
       selfSwitches: self,
       people: peopleInEvent(T, mapId, e.id),
       stages: stagesOf(T, mapId, e.id),
+      cursorOptions: gameConfig.cursorOptions(project.sys()),
       pages: e.pages.map((pg, pi) => pageView(T, pg.list || [], {
         index: pi,
         conditions: pg.conditions,
@@ -273,6 +276,31 @@ module.exports = function (ctx) {
         if (all && at.type === 'map') {
           const ev = (((docs[project.mapFile(at.map)] || {}).events) || [])[at.ev];
           for (const pg of (ev && ev.pages) || []) if (pg && pg !== holder) marks.set(pg.list || [], text);
+        }
+      });
+      return at.type === 'map' ? { view: eventView(T, at.map, at.ev) } : { view: ceView(T, at.ce) };
+    },
+    // 事件页悬停鼠标形状：写入无损注释 <RpgStudioCursor>，并按需激活 RpgStudio_GameConfig
+    'cursor/set'(T, b) {
+      const at = target(b);
+      const sys = project.sys();
+      const cfg = gameConfig.readConfig(sys);
+      const customIds = new Set(cfg.cursor.customs.map(c => c.id));
+      const cursor = gameConfig.sanitizeCursorValue(b.cursor, customIds, true);
+      const all = !!b.all;
+      const files = cursor ? [fileOf(at), 'System.json'] : [fileOf(at)];
+      T.store.edit(files, docs => {
+        const { holder } = locate(docs, at);
+        gameConfig.setPageCursor(holder.list || [], cursor);
+        if (all && at.type === 'map') {
+          const ev = (((docs[project.mapFile(at.map)] || {}).events) || [])[at.ev];
+          for (const pg of (ev && ev.pages) || []) if (pg && pg !== holder) gameConfig.setPageCursor(pg.list || [], cursor);
+        }
+        if (cursor && docs['System.json']) {
+          const next = gameConfig.readConfig(docs['System.json']);
+          next.cursor.enabled = true;
+          docs['System.json'][gameConfig.KEY] = next;
+          gameConfig.activate(ctx, docs['System.json']);
         }
       });
       return at.type === 'map' ? { view: eventView(T, at.map, at.ev) } : { view: ceView(T, at.ce) };

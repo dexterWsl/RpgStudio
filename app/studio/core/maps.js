@@ -2,7 +2,7 @@
 // 地图本身的编辑（通用）：图块数据、新建 / 改属性 / 改大小 / 删除地图
 //   data：width × height × 6 层（0~3 图块、4 阴影、5 区域），下标 = (层 × 高 + y) × 宽 + x
 const crypto = require('crypto');
-const { PASSAGE, passageAt } = require('./map-effects.js');
+const { PASSAGE, passageAt, walkTileFlag } = require('./map-effects.js');
 
 const MAX_TILE = 8192;
 const MAX_SIZE = 256;
@@ -46,21 +46,15 @@ function newMap({ width, height, tilesetId, displayName }) {
   };
 }
 
-// 这一格人能不能站。没有手绘标记时，按原生图块规则判断。
+// 这一格人能不能站。没有手绘标记时，按行走层和图块通行判断。
 function passable(m, flags, x, y) {
   const W = m.width, H = m.height;
   if (x < 0 || y < 0 || x >= W || y >= H) return false;
   const passage = passageAt(m, x, y);
   if (passage !== PASSAGE.DEFAULT) return passage === PASSAGE.OPEN;
   if (!flags) return true;
-  for (let z = 3; z >= 0; z--) {
-    const t = (m.data || [])[(z * H + y) * W + x] || 0;
-    if (!t && z > 0) continue;
-    const f = flags[t] || 0;
-    if (f & 0x10) continue;
-    return (f & 0x0f) !== 0x0f;
-  }
-  return false;
+  const flag = walkTileFlag(m, flags, x, y);
+  return flag !== undefined && (flag & 0x0f) !== 0x0f;
 }
 
 const sizeOk = (w, h) => Number.isInteger(w) && Number.isInteger(h) && w >= 1 && h >= 1 && w <= MAX_SIZE && h <= MAX_SIZE;

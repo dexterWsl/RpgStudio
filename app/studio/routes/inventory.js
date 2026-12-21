@@ -3,6 +3,7 @@ const { need, int } = require('../lib/util.js');
 const ItemUse = require('../core/item-use.js');
 const { MAX_ITEMS, readCap, stripCap, writeCap } = require('../core/inventory-cap.js');
 const Shop = require('../core/shop.js');
+const gameConfig = require('../core/game-config.js');
 
 const files = { item: 'Items.json', weapon: 'Weapons.json', armor: 'Armors.json' };
 const effectCodes = { hp: 11, mp: 12, event: 44 };
@@ -28,7 +29,16 @@ module.exports = function (ctx) {
     get: {
       inventory(T, q) {
         const kind = kindOf(q('kind') || 'item');
-        return { kind, rows: (project.read(files[kind]) || []).filter(row => row && row.id > 0).map(row => ({ id: row.id, name: row.name, iconIndex: row.iconIndex, price: row.price })), canWrite: !opts.readOnly };
+        return {
+          kind,
+          rows: (project.read(files[kind]) || []).filter(row => row && row.id > 0).map(row => ({
+            id: row.id, name: row.name, iconIndex: row.iconIndex, price: row.price,
+            cursor: gameConfig.readNoteCursor(row.note),
+            useCursor: gameConfig.readNoteUseCursor(row.note),
+          })),
+          cursorOptions: gameConfig.cursorOptions(project.sys()),
+          canWrite: !opts.readOnly,
+        };
       },
       'inventory/entry'(T, q) {
         const kind = kindOf(q('kind')), id = int(q('id') || 0);
@@ -42,7 +52,11 @@ module.exports = function (ctx) {
           const matches = key === 'event' ? nativeCalls : (entry.effects || []).filter(e => plainEffect(e, key));
           return [key, { locked: matches.length > 1, value: key === 'event' ? matches[0]?.dataId || 0 : matches[0]?.value2 || 0 }];
         }));
-        return { entry: { ...entry, note: stripCap(entry.note) }, maxItems: readCap(entry.note), maxItemsLimit: MAX_ITEMS, effects, engine: project.engine().name,
+        const cleanNote = gameConfig.stripNoteUseCursor(gameConfig.stripNoteCursor(stripCap(entry.note)));
+        return { entry: { ...entry, note: cleanNote }, maxItems: readCap(entry.note), maxItemsLimit: MAX_ITEMS, effects, engine: project.engine().name,
+          cursor: gameConfig.readNoteCursor(entry.note),
+          useCursor: gameConfig.readNoteUseCursor(entry.note),
+          cursorOptions: gameConfig.cursorOptions(project.sys()),
           useEffects: { text: analysis.text, editable: analysis.editable, event: use?.event.id || 0 },
           nativeCalls: nativeCalls.map(effect => ({ id: effect.dataId, name: project.name('ce', effect.dataId) })),
           types: kind === 'weapon' ? choices('weaponTypes') : choices('armorTypes'), slots: choices('equipTypes').filter(e => e.id !== 1),
@@ -60,14 +74,23 @@ module.exports = function (ctx) {
         need(description.length <= 1000 && note.length <= 12000, '说明或备注太长');
         const price = field(b.price, 0, 99999999, '价格'), iconIndex = field(b.iconIndex, 0, 99999, '图标');
         const entries = kind === 'item' ? [file, 'CommonEvents.json'] : [file];
-        const cap = b.maxItems === undefined ? readCap(project.read(file)?.[id]?.note) ?? readCap(note) : b.maxItems;
-        const writeFiles = cap != null ? [...entries, 'System.json'] : entries;
+        const prevEntry = project.read(file)?.[id];
+        const cap = b.maxItems === undefined ? readCap(prevEntry?.note) ?? readCap(note) : b.maxItems;
+        const sysCfg = gameConfig.readConfig(project.sys());
+        const customIds = new Set(sysCfg.cursor.customs.map(c => c.id));
+        const cursor = b.cursor === undefined ? gameConfig.readNoteCursor(prevEntry?.note) : gameConfig.sanitizeCursorValue(b.cursor, customIds, true);
+        const useCursor = b.useCursor === undefined ? gameConfig.readNoteUseCursor(prevEntry?.note) : gameConfig.sanitizeCursorValue(b.useCursor, customIds, true);
+        const needSys = cap != null || !!cursor || !!useCursor;
+        const writeFiles = needSys ? [...entries, 'System.json'] : entries;
         const output = T.store.edit(writeFiles, docs => {
           const db = docs[file] || [null];
           const newId = id || Math.max(db.length, 1);
           const entry = id ? db[id] : newRecord(newId, kind);
           need(entry, '找不到该条目');
-          Object.assign(entry, { name, description, note: writeCap(note, cap), price, iconIndex });
+          let nextNote = writeCap(note, cap);
+          nextNote = gameConfig.writeNoteCursor(nextNote, cursor);
+          nextNote = gameConfig.writeNoteUseCursor(nextNote, useCursor);
+          Object.assign(entry, { name, description, note: nextNote, price, iconIndex });
           if (kind === 'item') {
             const events = docs['CommonEvents.json'] || [null];
             const use = ItemUse.findUse(entry, events);
@@ -117,6 +140,12 @@ module.exports = function (ctx) {
           db[newId] = entry;
           docs[file] = db;
           if (cap !== null) Shop.activate(ctx, docs['System.json']);
+          if ((cursor || useCursor) && docs['System.json']) {
+            const next = gameConfig.readConfig(docs['System.json']);
+            next.cursor.enabled = true;
+            docs['System.json'][gameConfig.KEY] = next;
+            gameConfig.activate(ctx, docs['System.json']);
+          }
           return newId;
         }, { create: entries });
         return { id: output.result };

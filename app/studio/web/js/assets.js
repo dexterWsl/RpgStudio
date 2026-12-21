@@ -73,7 +73,7 @@ async function viewAssets(main) {
 }
 
 // ---------------- 已导入的素材：看看有哪些、用过没有、删掉 ----------------
-const AL = { kind: 'img', q: '', sub: 'pictures', rows: { img: null, audio: null } };
+const AL = { kind: 'img', q: '', sub: 'pictures', rows: { img: null, audio: null }, cursorOptions: null };
 
 async function loadLib(force) {
   const box = $('#asLib');
@@ -81,7 +81,11 @@ async function loadLib(force) {
   const kind = AL.kind;
   if (!AL.rows[kind] || force) {
     box.innerHTML = '<div class="loading">正在读已导入的素材…</div>';
-    try { AL.rows[kind] = (await api('assets/imported?kind=' + kind)).rows; }
+    try {
+      const r = await api('assets/imported?kind=' + kind);
+      AL.rows[kind] = r.rows;
+      if (r.cursorOptions) AL.cursorOptions = r.cursorOptions;
+    }
     catch (e) { box.innerHTML = `<div class="err">${esc(e.message)}</div>`; return; }
   }
   drawLib();
@@ -94,9 +98,12 @@ function libRow(r) {
     : '<span class="liba">♪</span>';
   const used = r.kind !== 'img' ? '' : (r.used ? `<span class="tag">${r.used} 处用到</span>` : '<span class="dim">没被用到</span>');
   const usedSheet = r.used && r.kind === 'img' && (r.sub === 'characters' || r.sub === 'faces');
+  const curBtn = r.kind === 'img'
+    ? `<button type="button" class="small cur-btn ${r.cursor ? 'has-cur' : ''}" data-libcur data-sub="${esc(r.sub)}" data-name="${esc(r.name)}" data-cur="${esc(r.cursor || '')}" title="设置鼠标移到该素材（图片/行走图）上时默认显示的鼠标形状">${r.cursor ? cursorThumbHtml(r.cursor, AL.cursorOptions, 16) : ''}<span>${r.cursor ? esc(cursorLabel(r.cursor, AL.cursorOptions)) : '设鼠标'}</span></button>`
+    : '';
   return `<div class="librow">${thumb}
     <span class="libname" title="${esc(r.sub + '/' + r.name)}">${esc(r.name)}<span class="faint"> · ${esc(r.sub)}</span></span>
-    ${used}<span class="dim">${kb}</span>
+    ${curBtn}${used}<span class="dim">${kb}</span>
     <button type="button" class="small" data-libdel data-sub="${esc(r.sub)}" data-name="${esc(r.name)}" data-used="${r.used || 0}" ${usedSheet ? 'disabled title="可在小人库查看引用"' : ''}>删除</button></div>`;
 }
 
@@ -136,6 +143,24 @@ function drawLib() {
     if (n) { n.focus(); n.setSelectionRange(n.value.length, n.value.length); }
   };
   $$('[data-libdel]', box).forEach(b => b.onclick = () => delLib(b.dataset.sub, b.dataset.name, b.dataset.used));
+  $$('[data-libcur]', box).forEach(b => b.onclick = async () => {
+    try {
+      const options = AL.cursorOptions || await fetchCursorOptions();
+      const r = await cursorPickerDialog({
+        title: `素材「${b.dataset.name}」默认鼠标形状`,
+        current: b.dataset.cur || '',
+        options,
+        allowEmpty: true,
+        emptyLabel: '不指定（跟随事件或全局默认）',
+      });
+      if (!r) return;
+      await api('system/cursor/asset', { sub: b.dataset.sub, name: b.dataset.name, cursor: r.cursor });
+      const row = (AL.rows.img || []).find(x => x.sub === b.dataset.sub && x.name === b.dataset.name);
+      if (row) row.cursor = r.cursor;
+      toast(r.cursor ? `已为「${b.dataset.name}」绑定鼠标形状：${cursorLabel(r.cursor, options)}` : `已清除「${b.dataset.name}」的素材鼠标形状`);
+      drawLib();
+    } catch (e) { toast(e.message, true); }
+  });
 }
 
 async function delLib(sub, name, used) {

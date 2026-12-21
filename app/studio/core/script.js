@@ -54,6 +54,7 @@ const { createGameplayCommands } = require('./gameplay-commands.js');
 const { shopStart, shopEnd, readBlock } = require('./shop.js');
 const layered = require('./layered-portrait.js');
 const layeredCues = require('./layered-cues.js');
+const actorLooks = require('./actor-looks.js');
 
 // 色调预设：[红, 绿, 蓝, 灰]
 const TINTS = { 正常: [0, 0, 0, 0], 夜晚: [-68, -68, 0, 68], 深夜: [-110, -110, -34, 102], 黄昏: [68, -34, -34, 0], 回忆: [34, -34, -68, 170], 灰暗: [-34, -34, -34, 170], 红: [68, -68, -68, 0] };
@@ -317,7 +318,7 @@ function createScript(project, opts = {}) {
     throw new Error(`找不到叫「${q}」的地图图层（可写 1～4，或先在地图右侧「图层」面板点「改名」备注）`);
   }
 
-  function parseScript(text, { settlement = false, allowMissingTargets = false, mapId = 0 } = {}) {
+  function parseScript(text, { settlement = false, allowMissingTargets = false, mapId = 0, trackLines = false } = {}) {
     const items = [];
     const addMore = (list, line) => {
       const m = /^[＋+](.*)$/.exec(line), last = list[list.length - 1];
@@ -343,8 +344,8 @@ function createScript(project, opts = {}) {
       if (inputVar) return { type: 'popupVar', id: resolveRef(inputVar[1], 'var'), key: inputVar[2].trim() };
       const rename = /^[#＃]\s*改名\s+(.+?)\s*[=＝]\s*[@＠](.+)$/.exec(line);
       if (rename) return { type: 'popupName', actor: isProtagonist(rename[1]) ? 0 : resolveRef(rename[1], 'actor'), who: rename[1], key: rename[2].trim() };
-      const light = /^[#＃]\s*光源\s+(?:(主角)|(\d+)\s+(\d+))\s+(开|关)$/.exec(line);
-      if (light) return { type: 'mapLight', target: light[1] ? 'player' : Number(light[2]) + ',' + Number(light[3]), on: light[4] === '开' };
+      const light = /^[#＃]\s*光源\s+(?:(主角)|(室内)|(\d+)\s+(\d+))\s+(开|关)$/.exec(line);
+      if (light) return { type: 'mapLight', target: light[1] ? 'player' : light[2] ? 'room' : Number(light[3]) + ',' + Number(light[4]), on: light[5] === '开' };
       const range = /^[#＃]\s*光源范围\s+(?:(主角)|(\d+)\s+(\d+))\s+(\d+(?:\.\d+)?)\s+(\d+)$/.exec(line);
       if (range) {
         const radius = Number(range[4]), angle = Number(range[5]);
@@ -417,13 +418,17 @@ function createScript(project, opts = {}) {
         return { type: 'bust', who: bu[1], face: bu[2], pos: bu[3] || '', action: bu[4] && (Object.hasOwn(layered.builtInLabels, bu[4]) ? layered.builtInLabels[bu[4]] : bu[4]) };
       }
       const oneBust = /^[#＃]\s*立绘[\s:：]+(\S+)$/.exec(line);
-      if (oneBust && layered.used(P.sys())) {
-        const ref = oneBust[1], actor = layered.resolveActor(P, ref), layouts = layered.layoutsOf(P.sys());
-        if (actor && layouts[actor.id]) return { type: 'bust', who: ref, face: layered.faceDefault, pos: '', action: 'still', fitted: true };
-        const named = Object.values(layouts);
-        const state = ['自动', '正常'].includes(ref) || named.some(layout => Object.hasOwn(layout.states || {}, ref));
-        const action = named.some(layout => Object.hasOwn(layout.programs || {}, ref));
-        return { type: 'layeredCue', op: [!state && action ? 'action' : 'state', ref] };
+      if (oneBust) {
+        const ref = oneBust[1];
+        if (layered.used(P.sys())) {
+          const actor = layered.resolveActor(P, ref), layouts = layered.layoutsOf(P.sys());
+          if (actor && layouts[actor.id]) return { type: 'bust', who: ref, face: layered.faceDefault, pos: '', action: 'still', fitted: true };
+          const named = Object.values(layouts);
+          const state = ['自动', '正常'].includes(ref) || named.some(layout => Object.hasOwn(layout.states || {}, ref));
+          const action = named.some(layout => Object.hasOwn(layout.programs || {}, ref));
+          if (state || action || !picSize(bustName(ref, '默认')).h) return { type: 'layeredCue', op: [!state && action ? 'action' : 'state', ref] };
+        }
+        if (picSize(bustName(ref, '默认')).h) return { type: 'bust', who: ref, face: '默认', pos: '' };
       }
       const ub = /^[#＃]\s*退场(?:[\s:：]+(\S+))?$/.exec(line);
       if (ub) return { type: 'unbust', who: ub[1] || '' };
@@ -441,7 +446,9 @@ function createScript(project, opts = {}) {
         return pa.item(pl[1], pl[2], pl[3]);
       }
       const wk = /^[#＃]\s*行走图[\s:：]+(\S+)\s+(\S+)(?:\s+(\d))?$/.exec(line);
-      if (wk) return { type: 'look', actor: resolveRef(wk[1], 'actor'), sheet: wk[2], index: wk[3] ? Number(wk[3]) : 0 };
+      if (wk) return { type: 'look', actor: resolveRef(wk[1], 'actor'), who: wk[1], sheet: wk[2], index: wk[3] ? Number(wk[3]) : 0 };
+      const outfit = /^[#＃]\s*(?:换装|小人)[\s:：]+(\S+)\s+(\S+)$/.exec(line);
+      if (outfit) return { type: 'outfit', who: outfit[1], look: outfit[2] };
       if (/^[#＃]\s*消失$/.test(line)) return { type: 'erase' };
       if (/^[#＃]\s*回到标题$/.test(line)) return { type: 'title' };
       const ss = /^[#＃]\s*独立开关[\s:：]*([ABCD])\s*(开|关)$/.exec(line);
@@ -479,7 +486,13 @@ function createScript(project, opts = {}) {
     for (let i = 0; i < lines.length; i++) {
       let line = stripBar(lines[i]).trim();
       if (!line) continue;
-      const lineError = message => new Error((settlement ? '第 ' + (i + 1) + ' 行 · ' : '') + message);
+      const lineNumber = i + 1;
+      const lineError = message => new Error((settlement || trackLines ? '第 ' + lineNumber + ' 行 · ' : '') + message);
+      const actionAtLine = content => {
+        if (!trackLines) return parseOne(content);
+        try { return { ...parseOne(content), line: lineNumber }; }
+        catch (error) { throw lineError(error.message); }
+      };
       if (shop) {
         if (!shopEnd.test(line)) { shop.lines.push(line); continue; }
         const commands = readBlock(shop.lines, { buyOnly: shop.buyOnly,
@@ -526,7 +539,7 @@ function createScript(project, opts = {}) {
           continue;
         }
         if (structuredChoice(lines, i)) {
-          stack.push({ type: 'choice', labels: [], branches: [], branch: null, cancel: null });
+          stack.push({ type: 'choice', labels: [], branches: [], branch: null, cancel: null, ...(trackLines && { line: i + 1 }) });
           choice = null;
           continue;
         }
@@ -538,13 +551,14 @@ function createScript(project, opts = {}) {
       const gameHead = !settlement && /^#游戏\s+(.+?)\s+通关$/.exec(line);
       const definition = gameHead && require('./games').gameOf(P.sys(),gameHead[1]);
       if (definition?.mapId) {
-        const node = {type:'if', cond:'变量 '+definition.clearVariable+' = 1', params:[1,definition.clearVariable,0,1,0],then:[],else:null};
+        const node = {type:'if', cond:'变量 '+definition.clearVariable+' = 1', params:[1,definition.clearVariable,0,1,0],then:[],else:null, ...(trackLines && { line: i + 1 })};
         node.branch=node.then; stack.push(node); continue;
       }
       const iff = /^[#＃]\s*(?:如果|条件)[\s:：]*(.+)$/.exec(line);
       if (iff && !/^[#＃]\s*(?:结束|条件结束|结束条件|endif)\s*$/i.test(line)) {
         const node = { type: 'if', cond: iff[1].trim(), then: [], else: null, branch: null };
-        if (settlement) {
+        if (trackLines) node.line = i + 1;
+        if (settlement || trackLines) {
           try { node.params = condParams(node.cond, { strict: true, allowMissingTargets }); } catch (error) { throw lineError(error.message); }
         }
         node.branch = node.then;
@@ -580,21 +594,24 @@ function createScript(project, opts = {}) {
       if (ch) {
         const labels = ch[1].trim().split(/^\d+(?:\s+\d+)+$/.test(ch[1].trim()) ? /\s+/ : /[|｜]/).map(x => x.trim()).filter(Boolean);
         if (labels.length < 2 || labels.length > 6) throw lineError('请写 2～6 个选项，例如 #选项 1 2 3 或 #选项 买东西 | 离开');
-        choice = { type: 'choice', labels, branches: labels.map(() => []) }; target().push(choice); continue;
+        choice = { type: 'choice', labels, branches: labels.map(() => []), ...(trackLines && { line: i + 1 }) }; target().push(choice); continue;
       }
       const br = /^[#＃](\d+)\s+(.+)$/.exec(line);
       if (br && choice && Number(br[1]) >= 1 && Number(br[1]) <= choice.labels.length) {
         const list = choice.branches[Number(br[1]) - 1];
         if (addMore(list, br[2].trim())) continue;
-        list.push(parseOne(br[2].trim()));
+        list.push(actionAtLine(br[2].trim()));
         continue;
       }
       if (/^[#＃](\d+)$/.test(line)) continue;
       if (addMore(target(), line)) continue;
-      target().push(parseOne(line));
+      target().push(actionAtLine(line));
     }
     if (shop) throw new Error('「#商店」还差一个「#商店结束」');
-    if (stack.length) throw new Error(stack.at(-1).type === 'choice' ? '选项缺少「#选项结束」' : '条件缺少「#结束」');
+    if (stack.length) {
+      const open = stack.at(-1);
+      throw new Error((trackLines && open.line ? '第 ' + open.line + ' 行 · ' : '') + (open.type === 'choice' ? '选项缺少「#选项结束」' : '条件缺少「#结束」'));
+    }
     return items;
   }
 
@@ -608,6 +625,7 @@ function createScript(project, opts = {}) {
     const st = newPicState();
     for (const id of o.taken || []) st.slots.set(id, '');
     for (const it of items) {
+      o.onLine?.(it.line);
       if ((it.type === 'item' && !it.id) || (it.type === 'var' && !it.id) || (it.type === 'switch' && !it.id) || (it.type === 'transfer' && !it.map)) {
         throw new Error('找不到这个名字：' + JSON.stringify(it));
       }
@@ -727,9 +745,41 @@ function createScript(project, opts = {}) {
         return [{ code: 117, indent: 0, parameters: [it.id] }];
       }
       case 'look': {
-        if (!it.actor || !P.has('actor', it.actor)) throw new Error('找不到这个角色：' + JSON.stringify(it));
-        const a = (P.read('Actors.json') || [])[it.actor] || {};
-        return [{ code: 322, indent: 0, parameters: [it.actor, it.sheet, it.index, a.faceName || '', a.faceIndex || 0, a.battlerName || ''] }];
+        const leaderId = Number((P.sys().partyMembers || [])[0]) || 1;
+        const actorId = isProtagonist(it.who) ? leaderId : it.actor;
+        if (!actorId || !P.has('actor', actorId)) throw new Error('找不到这个角色：' + (it.who || it.actor || ''));
+        if (!P.findImage('characters', it.sheet)) {
+          const resolved = actorLooks.resolveLook(P, actorId, it.sheet);
+          if (resolved) {
+            return stageCommands('look', {
+              actor: isProtagonist(it.who) ? 0 : actorId,
+              look: resolved.name,
+              sheet: resolved.characterName,
+              index: resolved.characterIndex,
+              face: resolved.faceName,
+              faceIndex: resolved.faceIndex,
+            });
+          }
+        }
+        const a = (P.read('Actors.json') || [])[actorId] || {};
+        return [{ code: 322, indent: 0, parameters: [actorId, it.sheet, it.index, a.faceName || '', a.faceIndex || 0, a.battlerName || ''] }];
+      }
+      case 'outfit': {
+        const protag = isProtagonist(it.who);
+        const actorId = protag ? (Number((P.sys().partyMembers || [])[0]) || 1) : resolveRef(it.who, 'actor');
+        if (!actorId || !P.has('actor', actorId)) throw new Error(`「#换装 ${it.who} ${it.look}」：找不到角色「${it.who}」`);
+        const resolved = actorLooks.resolveLook(P, actorId, it.look);
+        if (!resolved) {
+          throw new Error(`「#换装 ${it.who} ${it.look}」：${P.name('actor', actorId) || it.who} 还没有叫「${it.look}」的关联小人（请在人物页添加，或写「默认」切回原貌）`);
+        }
+        return stageCommands('look', {
+          actor: protag ? 0 : actorId,
+          look: resolved.name,
+          sheet: resolved.characterName,
+          index: resolved.characterIndex,
+          face: resolved.faceName,
+          faceIndex: resolved.faceIndex,
+        });
       }
       case 'transparent': return [{ code: 211, indent: 0, parameters: [it.on ? 0 : 1] }];
       case 'erase': return [{ code: 214, indent: 0, parameters: [] }];
@@ -789,7 +839,7 @@ function createScript(project, opts = {}) {
       case 'popupName': return '#改名 ' + (Number(a.actor) ? refText('actor', Number(a.actor)) : '主角') + '=@' + str('key');
       case 'bgm': return '@音效 ' + str('name') + (str('ending') === 'true' ? ' 结束' : '');
       case 'light': case 'lightRange': {
-        const target = a.target === 'player' ? '主角' : str('target').replace(',', ' ');
+        const target = a.target === 'player' ? '主角' : a.target === 'room' ? '室内' : str('target').replace(',', ' ');
         return pc.cmd === 'light' ? '#光源 ' + target + (str('on') === 'true' ? ' 开' : ' 关')
           : '#光源范围 ' + target + ' ' + str('radius') + ' ' + str('angle');
       }
@@ -807,6 +857,11 @@ function createScript(project, opts = {}) {
         return '#移动 ' + who + ' ' + steps + (wait ? '' : ' 不等');
       }
       case 'as': return '#扮演 ' + str('who') + (str('sheet') ? ' ' + str('sheet') + (Number(a.index) ? ' ' + Number(a.index) : '') : '');
+      case 'look': {
+        const aid = Number(a.actor) || 0;
+        const who = aid ? refText('actor', aid) : '主角';
+        return '#换装 ' + who + ' ' + (str('look') || '默认');
+      }
       case 'transfer': {
         const id = Number(a.map), dir = Number(a.dir) || 0;
         if (!id || !P.has('map', id)) return '';

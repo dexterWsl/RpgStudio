@@ -15,7 +15,10 @@ const PASSAGE_BRUSHES = {
 const STAIRS = [[0, '清除'], [8, '↑'], [6, '→'], [2, '↓'], [4, '←']];
 const STAIR_LABELS = { 0: '无', 8: '向上', 6: '向右', 2: '向下', 4: '向左' };
 const WEATHER_LABELS = { inherit: '沿用当前天气', none: '无天气效果', rain: '雨', storm: '暴雨', snow: '雪' };
-const LIGHT_LABELS = { circle: '圆形', flashlight: '扇形（手电筒）' };
+const LIGHT_LABELS = { circle: '圆形', flashlight: '扇形（手电筒）', window: '窗格透光（随时间变向变色）' };
+const DAYLIGHT_LABELS = { off: '关闭（固定黑幕）', indoor: '室内窗光（随时间自然变化）', outdoor: '户外天光（操场/市区/神社随日夜变化）', dim: '昏暗旧屋（随时间微暗变化）', night: '异界夜空（常驻冷月夜色）' };
+const LIGHT_SCHEDULE_LABELS = { always: '全天常亮', day: '仅白天（窗光日照）', dusk: '仅黄昏（夕阳余晖）', night: '仅夜间（入夜自动开灯）' };
+const LIGHT_ROLE_LABELS = { general: '普通光源', indoor: '室内照明（受房间开关控制）', emergency: '应急/手电（摸黑或宵禁亮）' };
 const charCache = new Map();
 function loadSheet(name) {
   if (!charCache.has(name)) charCache.set(name, new Promise(res => { const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = img('characters', name); }));
@@ -65,9 +68,11 @@ async function viewMap(main, id, mode, opts = {}) {
   m.weather ??= FX.readWeather('');
   const names = (tiles.tileset && tiles.tileset.names) || [];
   const parallaxName = tiles.parallax?.name || m.parallax;
-  const [sheets, plx] = await Promise.all([
+  const fgList = Array.isArray(tiles.foreground) ? tiles.foreground : [];
+  const [sheets, plx, fgImgs] = await Promise.all([
     Promise.all(names.map(loadTileSheet)),
     parallaxName && (!embed || tiles.parallax?.show) ? new Promise(r => { const im = new Image(); im.onload = () => r(im); im.onerror = () => r(null); im.src = img('parallaxes', parallaxName); }) : null,
+    Promise.all(fgList.map(fg => fg?.image ? new Promise(r => { const im = new Image(); im.onload = () => r(im); im.onerror = () => r(null); im.src = img('parallaxes', fg.image); }) : null)),
   ]);
   const w = m.width, h = m.height;
   const data = (tiles.data || []).slice(0, w * h * 6);
@@ -82,8 +87,9 @@ async function viewMap(main, id, mode, opts = {}) {
     flags: (tiles.tileset && tiles.tileset.flags) || [],
     hasTiles: sheets.some(Boolean),
     layerNames: FX.readLayerNames({ rpgStudioLayerNames: tiles.layerNames || m.layerNames }),
-    hasPassage, hasLights, lights: tiles.lights || [], lightRanges: tiles.lightRanges === true, lightSelected: null, lightPreviewDirection: 6,
-    hasParallax: !!plx, showParallax: !!plx && (previous?.showParallax ?? true), bannerTimer: 0,
+    walkLayer: tiles.walkLayer ?? m.walkLayer ?? null,
+    hasPassage, hasLights, lights: tiles.lights || [], daylight: FX.readDaylight({ rpgStudioDaylight: tiles.daylight }), lightRanges: tiles.lightRanges === true, lightSelected: null, lightPreviewDirection: 6,
+    hasParallax: !!plx, showParallax: !!plx && (previous?.showParallax ?? true), fgImgs: fgImgs.filter(Boolean), bannerTimer: 0,
     mode: ['tiles', 'regions', 'passage', 'height', 'lights'].includes(mode) ? mode : 'events',
     tool: 'pen', layer: previous?.layer ?? 0, visibleLayers: previous?.visibleLayers ?? ALL_TILE_LAYERS,
     region: 1, passage: FX.PASSAGE.OPEN, heightValue: 1, stair: 8, heightBrush: 'level', tab: previous?.tab ?? null,
@@ -151,7 +157,7 @@ async function viewMap(main, id, mode, opts = {}) {
       </div>
       <aside class="map-sidebar" id="mapSidebar" aria-label="地图绘制">
         ${mapTilesetControl(sets?.tilesets || [], Number(m.props.tilesetId) || 0, tiles.tileset)}
-        ${ME.hasTiles || ME.hasParallax ? mapLayerPanel() : ''}
+        ${ME.hasTiles || ME.hasParallax || ME.walkLayer !== null ? mapLayerPanel() : ''}
         <div class="palette hidden" id="palette" aria-label="调色板"></div>
       </aside>
     </div>
@@ -229,6 +235,14 @@ function mapLayerPanel() {
       ${ME.hasTiles ? '<button type="button" class="quiet small" id="mapParallaxOnly" aria-pressed="false" title="显示远景并隐藏上面的图块层">只看远景</button>' : ''}
       <button type="button" class="quiet small" id="mapParallaxVisible" aria-label="显示远景" aria-pressed="true">隐藏</button>
     </div>` : ''}
+    ${ME.walkLayer !== null ? `<div class="map-walk-layer">
+      <label for="mapWalkLayer">玩家行走层</label>
+      <select id="mapWalkLayer" aria-describedby="mapWalkLayerHint">
+        <option value="0">原生规则（☆）</option>
+        ${Array.from({ length: FX.LAYER_COUNT }, (_, i) => `<option value="${i + 1}">${esc(FX.layerLabel(i + 1, ME.layerNames))}</option>`).join('')}
+      </select>
+      <p id="mapWalkLayerHint" class="dim" role="status"></p>
+    </div>` : ''}
   </section>`;
 }
 const layerVisible = z => !!(ME.visibleLayers & (1 << z));
@@ -268,6 +282,15 @@ function syncMapLayers() {
   }
   const parallaxOnly = $('#mapParallaxOnly', panel);
   if (parallaxOnly) parallaxOnly.setAttribute('aria-pressed', ME.hasParallax && ME.showParallax && !ME.visibleLayers);
+  const walk = $('#mapWalkLayer', panel);
+  if (walk) {
+    const n = ME.walkLayer;
+    walk.value = String(n);
+    for (let i = 1; i <= FX.LAYER_COUNT; i++) walk.options[i].textContent = FX.layerLabel(i, ME.layerNames);
+    $('#mapWalkLayerHint', panel).textContent = !n ? '按图块集的 ☆ 显示角色遮挡。'
+      : n === FX.LAYER_COUNT ? '角色显示在四层图块上方。'
+        : `第 ${n + 1}${n + 1 === FX.LAYER_COUNT ? '' : '～' + FX.LAYER_COUNT} 层遮挡角色。通行由第 ${n} 层及以下图块决定。`;
+  }
   $('#showMapLayers').classList.toggle('hidden', allVisible && (!parallax || ME.showParallax));
   const label = $('#mapEditingLayer');
   if (label) label.textContent = mapLayerText();
@@ -276,6 +299,25 @@ function syncMapLayers() {
 function bindMapLayers() {
   const panel = $('#mapLayers');
   if (!panel) return;
+  const walk = $('#mapWalkLayer', panel);
+  if (walk) walk.onchange = async () => {
+    const editor = ME;
+    walk.disabled = true;
+    try {
+      const r = await api('map/walk-layer', { map: editor.id, previous: editor.walkLayer, walkLayer: Number(walk.value) });
+      editor.walkLayer = r.walkLayer;
+      if (ME === editor && walk.isConnected) {
+        drawAllCells();
+        showBoardBanner(r.walkLayer ? '玩家行走层已设为 ' + FX.layerLabel(r.walkLayer, editor.layerNames) : '已恢复原生图块遮挡规则');
+      }
+    } catch (e) { toast(e.message, true); }
+    finally {
+      if (ME === editor && walk.isConnected) {
+        walk.disabled = false;
+        syncMapLayers();
+      }
+    }
+  };
   $$('[data-layer]', panel).forEach(button => {
     const layer = Number(button.dataset.layer);
     button.onclick = () => {
@@ -370,7 +412,13 @@ function drawCell(x, y) {
   ctx.fillStyle = '#000'; ctx.fillRect(dx, dy, C, C);
   if (pattern) { ctx.fillStyle = pattern; ctx.fillRect(dx, dy, C, C); }
   if (!ME.hasTiles) { if (!pattern) { ctx.fillStyle = '#10151c'; ctx.fillRect(dx + 1, dy + 1, C - 2, C - 2); } return; }
-  if (ME.visibleLayers) TM.drawSpot(ctx, ME.sheets, ME.flags, ME.data, ME.w, ME.h, x, y, dx, dy, C, ME.visibleLayers);
+  if (ME.visibleLayers) TM.drawSpot(ctx, ME.sheets, ME.flags, ME.data, ME.w, ME.h, x, y, dx, dy, C, ME.visibleLayers, ME.walkLayer);
+  if (ME.showParallax && ME.fgImgs?.length && (!ME.hasTiles || (ME.visibleLayers & (1 << 3)))) {
+    ctx.save();
+    if (ME.mode === 'passage') ctx.globalAlpha = 0.55;
+    for (const fg of ME.fgImgs) ctx.drawImage(fg, x * 48, y * 48, 48, 48, dx, dy, C, C);
+    ctx.restore();
+  }
 }
 function drawOverCell(x, y) {
   const { octx: o, C } = ME;
@@ -452,7 +500,7 @@ function drawMapLights(draft) {
   for (const light of lights) {
     const x = (light.x + .5) * C, y = (light.y + .5) * C;
     ctx.beginPath(); ctx.arc(x, y, C * .22, 0, Math.PI * 2);
-    ctx.fillStyle = light.enabled ? '#ffd180' : '#545461';
+    ctx.fillStyle = light.enabled ? (light.color || '#ffd180') : '#545461';
     ctx.strokeStyle = FX.lightKey(light) === ME.lightSelected ? '#fff' : '#181a22';
     ctx.lineWidth = Math.max(1, C / 24); ctx.fill(); ctx.stroke();
   }
@@ -849,8 +897,16 @@ function selectMapLight(target, point = {}) {
 function editMapLights(lights, refresh = true) {
   const before = ME.lights;
   ME.lights = lights;
-  commit([], { before, after: lights });
+  commit([], { before, after: lights, beforeDaylight: ME.daylight, afterDaylight: ME.daylight });
   if (refresh) drawPalette();
+  drawOverlay();
+}
+function editMapDaylight(daylight) {
+  const beforeDaylight = ME.daylight;
+  if (beforeDaylight === daylight) return;
+  ME.daylight = daylight;
+  commit([], { before: ME.lights, after: ME.lights, beforeDaylight, afterDaylight: daylight });
+  drawPalette();
   drawOverlay();
 }
 const mapLightLabel = light => light.target === 'player' ? '主角光源' : `地图光源（${light.x}, ${light.y}）`;
@@ -860,24 +916,33 @@ function drawLightPalette(pal) {
   const followsPlayer = selected?.target === 'player';
   const direction = followsPlayer ? ME.lightPreviewDirection : selected?.direction;
   pal.innerHTML = `<div class="light-palette">
+    <div class="light-settings" style="margin-bottom:8px">
+      <label for="mapDaylight">随时间改变灯光</label>
+      <select id="mapDaylight">${FX.DAYLIGHT_MODES.map(m => `<option value="${m}" ${ME.daylight === m ? 'selected' : ''}>${DAYLIGHT_LABELS[m]}</option>`).join('')}</select>
+    </div>
     ${hasPlayer ? '' : '<button type="button" id="addPlayerLight">＋ 主角光源</button>'}
     ${ME.lights.length ? `<div class="light-list">${ME.lights.map(light => `<button type="button" data-map-light="${FX.lightKey(light)}" aria-pressed="${selected === light}">${mapLightLabel(light)}</button>`).join('')}</div>` : ''}
     ${selected ? `<div class="light-settings">
       <label for="lightMode">光束</label><select id="lightMode">${FX.LIGHT_MODES.map(mode => `<option value="${mode}" ${selected.mode === mode ? 'selected' : ''}>${LIGHT_LABELS[mode]}</option>`).join('')}</select>
       <label for="lightRadius">照射距离（格）</label><input id="lightRadius" type="number" min="${ME.lightRanges ? .5 : 1}" max="${ME.lightRanges ? FX.LIGHT_MAX_RADIUS : 16}" step="${ME.lightRanges ? .5 : 1}" value="${selected.radius}">
-      ${selected.mode === 'flashlight' ? `
-        ${ME.lightRanges ? `<label for="lightAngle">光束张角（°）</label><input id="lightAngle" type="number" min="1" max="360" step="1" value="${selected.angle ?? FX.LIGHT_DEFAULT_ANGLE}">`
+      ${selected.mode === 'flashlight' || selected.mode === 'window' ? `
+        ${ME.lightRanges ? `<label for="lightAngle">${selected.mode === 'window' ? '窗格宽幅（°）' : '光束张角（°）'}</label><input id="lightAngle" type="number" min="1" max="360" step="1" value="${selected.angle ?? FX.LIGHT_DEFAULT_ANGLE}">`
           : '<div class="dim light-check">重启 rpgStudio 后可调整光束张角。</div>'}
-        <label for="lightDirection">${followsPlayer ? '预览朝向' : '朝向'}</label><select id="lightDirection">${[8, 6, 2, 4].map(d => `<option value="${d}" ${direction === d ? 'selected' : ''}>${STAIR_LABELS[d]}</option>`).join('')}</select>` : ''}
+        <label for="lightDirection">${followsPlayer ? '预览朝向' : selected.mode === 'window' ? '透光射入方向' : '朝向'}</label><select id="lightDirection">${[8, 6, 2, 4].map(d => `<option value="${d}" ${direction === d ? 'selected' : ''}>${STAIR_LABELS[d]}</option>`).join('')}</select>` : ''}
       <label for="lightBrightness">亮度（%）</label><input id="lightBrightness" type="number" min="1" max="100" step="1" value="${selected.brightness}">
+      <label for="lightRole">光源用途</label><select id="lightRole">${(FX.LIGHT_ROLES || ['general', 'indoor', 'emergency']).map(r => `<option value="${r}" ${(selected.role || 'general') === r ? 'selected' : ''}>${LIGHT_ROLE_LABELS[r] || r}</option>`).join('')}</select>
+      <label for="lightSchedule">亮灯时段</label><select id="lightSchedule">${FX.LIGHT_SCHEDULES.map(s => `<option value="${s}" ${(selected.schedule || 'always') === s ? 'selected' : ''}>${LIGHT_SCHEDULE_LABELS[s]}</option>`).join('')}</select>
+      <label for="lightColor">灯光颜色</label><div style="display:flex;gap:6px;align-items:center"><input id="lightColor" type="color" value="${selected.color || '#ffffff'}" style="height:28px;padding:2px"><button type="button" class="quiet small" id="resetLightColor">白光</button></div>
       ${selected.target === 'tile' ? `
         <label for="lightLayer">所属图层</label><select id="lightLayer">${[0, 1, 2, 3, 4].map(n => `<option value="${n}" ${selected.layer === n ? 'selected' : ''}>${n ? esc(FX.layerLabel(n, ME.layerNames)) : '独立显示'}</option>`).join('')}</select>
         <label class="light-check"><input id="lightInteract" type="checkbox" ${selected.interact ? 'checked' : ''}> 靠近后按确定键切换</label>` : ''}
-      <label class="light-check"><input id="lightEnabled" type="checkbox" ${selected.enabled ? 'checked' : ''}> 进图默认亮起</label>
+      <label class="light-check"><input id="lightEnabled" type="checkbox" ${selected.enabled ? 'checked' : ''}> ${selected.role === 'indoor' ? '入夜默认开着（如有人自习）' : '进图默认亮起'}</label>
       <button type="button" class="quiet small light-check" id="removeMapLight">移除光源</button>
     </div>` : ''}
-    <div class="dim">添加光源后，照明范围以外会被黑雾遮住。</div>
+    <div class="dim">白天由「窗格透光」室外自然光主导；入夜后按开关或用 <code>#光源 室内 开</code> 点亮「室内照明」，光源即从室外切换为室内；22:00 宵禁自动断电转为手电。</div>
   </div>`;
+  const dlSel = $('#mapDaylight', pal);
+  if (dlSel) dlSel.onchange = () => editMapDaylight(dlSel.value);
   const add = $('#addPlayerLight', pal);
   if (add) add.onclick = () => selectMapLight('player');
   $$('[data-map-light]', pal).forEach(button => button.onclick = () => {
@@ -895,18 +960,23 @@ function drawLightPalette(pal) {
     }
     input.onchange = () => {
       const current = currentLight();
-      const previous = key === 'angle' ? (current.angle ?? FX.LIGHT_DEFAULT_ANGLE) : current[key];
+      const previous = key === 'angle' ? (current.angle ?? FX.LIGHT_DEFAULT_ANGLE) : key === 'schedule' ? (current.schedule || 'always') : key === 'role' ? (current.role || 'general') : key === 'color' ? (current.color || '#ffffff') : current[key];
       if (input.type === 'number' && (!input.value || !input.checkValidity())) {
         input.reportValidity(); input.value = previous; drawOverlay(); return;
       }
       const value = read(input);
-      if (value !== previous) editMapLights(ME.lights.map(item => item === current ? { ...item, [key]: value } : item), key === 'mode');
+      if (value !== previous) editMapLights(ME.lights.map(item => item === current ? FX.normalizeLight({ ...item, [key]: value }) : item), key === 'mode' || key === 'role');
     };
   };
   change('#lightMode', 'mode', input => input.value);
   change('#lightRadius', 'radius', input => input.valueAsNumber);
   change('#lightAngle', 'angle', input => input.valueAsNumber);
   change('#lightBrightness', 'brightness', input => input.valueAsNumber);
+  change('#lightRole', 'role', input => input.value);
+  change('#lightSchedule', 'schedule', input => input.value);
+  change('#lightColor', 'color', input => input.value.toLowerCase());
+  const resetColor = $('#resetLightColor', pal);
+  if (resetColor) resetColor.onclick = () => editMapLights(ME.lights.map(item => FX.lightKey(item) === id ? FX.normalizeLight({ ...item, color: '' }) : item));
   const previewDirection = followsPlayer && $('#lightDirection', pal);
   if (previewDirection) previewDirection.onchange = () => { ME.lightPreviewDirection = Number(previewDirection.value); drawOverlay(); };
   else change('#lightDirection', 'direction', input => Number(input.value));
@@ -1132,7 +1202,10 @@ function status(p) {
 function undo() {
   const u = ME.undo.pop(); if (!u) return;
   for (let k = u.ch.length - 1; k >= 0; k--) ME.data[u.ch[k][0]] = u.ch[k][1];
-  if (u.lighting) ME.lights = u.lighting.before;
+  if (u.lighting) {
+    ME.lights = u.lighting.before;
+    if (u.lighting.beforeDaylight != null) ME.daylight = u.lighting.beforeDaylight;
+  }
   ME.redo.push(u); redrawIdx(u.ch.map(c => c[0]));
   if (ME.mode === 'lights') { drawPalette(); drawOverlay(); }
   updateDirty();
@@ -1140,7 +1213,10 @@ function undo() {
 function redo() {
   const u = ME.redo.pop(); if (!u) return;
   for (const c of u.ch) ME.data[c[0]] = c[2];
-  if (u.lighting) ME.lights = u.lighting.after;
+  if (u.lighting) {
+    ME.lights = u.lighting.after;
+    if (u.lighting.afterDaylight != null) ME.daylight = u.lighting.afterDaylight;
+  }
   ME.undo.push(u); redrawIdx(u.ch.map(c => c[0]));
   if (ME.mode === 'lights') { drawPalette(); drawOverlay(); }
   updateDirty();
@@ -1154,7 +1230,7 @@ async function saveTiles() {
   try {
     const body = { map: editor.id, data: editor.data.slice(0, terrainStart), terrain: editor.data.slice(terrainStart, passageStart), hash: editor.hash };
     if (editor.hasPassage) body.passage = editor.data.slice(passageStart);
-    if (editor.hasLights) body.lights = editor.lights;
+    if (editor.hasLights) { body.lights = editor.lights; body.daylight = editor.daylight; }
     const r = await api('map/tiles', body);
     editor.hash = r.hash; editor.savedTop = savedTop;
     toast('已保存地图');

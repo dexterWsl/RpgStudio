@@ -392,6 +392,116 @@ async function asDialog() {
   return v ? '#扮演 ' + v.trim().replace(/\s+/g, ' ') : null;
 }
 
+// #换装：从人物页关联的小人造型中直接点选，生成「#换装 人物 造型名」
+async function outfitDialog(presetWho) {
+  const res = await api('actor/looks');
+  const actors = (res.actors || []).slice().sort((a, b) => (b.looks.length - a.looks.length) || (a.id - b.id));
+  if (!actors.length) { toast('还没有数据库角色', true); return null; }
+  let selectedActor = actors.find(a => a.name === presetWho) || actors[0];
+  return openDialog(`<header><h3>插入换装（切换人物关联的小人）</h3><button type="button" class="quiet small" data-x>取消</button></header>
+    <div class="dbody">
+      <div class="fgrid">
+        <label for="ofActor">选择人物</label>
+        <select id="ofActor">${actors.map(a => `<option value="${a.id}" ${a.id === selectedActor.id ? 'selected' : ''}>${esc(a.name)}${a.looks.length ? `（已关联 ${a.looks.length} 套额外小人）` : '（仅默认小人）'}</option>`).join('')}</select>
+      </div>
+      <div class="fnote" style="margin:10px 0 8px">点击下方任意造型，立即插入 <code>#换装 人物 造型名</code>（同步切换主角/队友与地图上的对应 NPC）：</div>
+      <div id="ofGrid" class="of-grid"></div>
+      <div id="ofHint" class="fnote" style="margin-top:10px"></div>
+    </div>
+    <footer><span class="sp"></span><button type="button" data-x>取消</button></footer>`,
+    (d, done) => {
+      const grid = $('#ofGrid', d);
+      const hint = $('#ofHint', d);
+      const draw = () => {
+        const list = [selectedActor.defaultLook, ...selectedActor.looks];
+        grid.innerHTML = list.map((item, idx) => {
+          const spec = item.characterName ? spriteFrameSpec(item.characterName) : null;
+          return `<button type="button" class="of-card" data-look="${esc(item.name)}">
+            <span class="pspr of-spr" data-spr="${esc(item.characterName || '')}" data-idx="${item.characterIndex || 0}">${item.characterName ? '' : '<span class="pnone">无</span>'}</span>
+            <span class="of-meta">
+              <b>${esc(item.name)}</b>
+              <small class="faint">${idx === 0 ? '恢复默认小人' : esc(item.characterName || '')}${spec && spec.frames !== 3 ? ` · ${spec.frames}帧` : ''}</small>
+            </span>
+          </button>`;
+        }).join('');
+        $$('.of-spr[data-spr]', grid).forEach(el => {
+          if (el.dataset.spr) mountSprite(el, el.dataset.spr, Number(el.dataset.idx), 2, 42, true);
+        });
+        hint.innerHTML = selectedActor.looks.length
+          ? `也可在 <a href="#/people/a${selectedActor.id}" data-x-link>人物页</a> 继续为「${esc(selectedActor.name)}」关联更多小人。`
+          : `「${esc(selectedActor.name)}」目前只有默认小人，可到 <a href="#/people/a${selectedActor.id}" data-x-link>人物页</a> 的「关联小人」添加更多造型。`;
+        $$('[data-look]', grid).forEach(b => b.onclick = () => done(`#换装 ${selectedActor.name} ${b.dataset.look}`));
+        const link = $('[data-x-link]', hint);
+        if (link) link.onclick = () => done(null);
+      };
+      $('#ofActor', d).onchange = e => {
+        const id = Number(e.target.value);
+        selectedActor = actors.find(a => a.id === id) || actors[0];
+        draw();
+      };
+      $$('[data-x]', d).forEach(b => b.onclick = () => done(null));
+      draw();
+    }).then(v => v || null);
+}
+
+// #立绘：从人物已上传的整图立绘（或分层立绘表情）直接点选插入
+async function portraitInsertDialog(presetWho) {
+  const res = await api('actor/portraits');
+  const people = (res.people || []).slice().sort((a, b) => (b.portraits.length - a.portraits.length) || ((a.actorId || 9999) - (b.actorId || 9999)));
+  if (!people.length) { toast('还没有人物', true); return null; }
+  let selected = people.find(p => p.name === presetWho) || people[0];
+  let pos = '左';
+  return openDialog(`<header><h3>插入立绘（#立绘 人物 名称 位置）</h3><button type="button" class="quiet small" data-x>取消</button></header>
+    <div class="dbody">
+      <div class="fgrid">
+        <label for="piPerson">选择人物</label>
+        <select id="piPerson">${people.map(p => `<option value="${esc(p.key)}" ${p.key === selected.key ? 'selected' : ''}>${esc(p.name)}${p.portraits.length ? `（${p.portraits.length} 张立绘）` : '（暂无立绘）'}</option>`).join('')}</select>
+        <label>显示位置</label>
+        <div class="seg" id="piPos">
+          <button type="button" data-pos="左" class="on">左侧</button>
+          <button type="button" data-pos="中">居中</button>
+          <button type="button" data-pos="右">右侧</button>
+          <button type="button" data-pos="">沿用当前 / 自动</button>
+        </div>
+      </div>
+      <div class="fnote" style="margin:10px 0 8px">点击下方立绘立即插入剧情写法；也可以点右下角插入「#退场」收起立绘：</div>
+      <div id="piGrid" class="pi-grid"></div>
+      <div id="piHint" class="fnote" style="margin-top:10px"></div>
+    </div>
+    <footer><button type="button" class="small" id="piExit">插入 #退场</button><span class="sp"></span><button type="button" data-x>取消</button></footer>`,
+    (d, done) => {
+      const grid = $('#piGrid', d);
+      const hint = $('#piHint', d);
+      const draw = () => {
+        if (!selected.portraits.length) {
+          grid.innerHTML = `<div class="empty" style="padding:18px;grid-column:1/-1">「${esc(selected.name)}」还没有立绘，可先去 <a href="#/people/${enc(selected.key)}" data-x-link>人物页</a> 直接上传整图立绘。</div>`;
+        } else {
+          grid.innerHTML = selected.portraits.map(item => `<button type="button" class="pi-card" data-plabel="${esc(item.label)}">
+            <span class="pi-thumb">${item.picture ? `<img src="${esc(img('pictures', item.picture))}" alt="${esc(item.label)}" loading="lazy">` : '<span class="pnone">分层</span>'}</span>
+            <span class="pi-meta"><b>${esc(item.label)}</b><small class="faint">${item.kind === 'layered' ? '分层立绘' : '整图立绘'}</small></span>
+          </button>`).join('');
+          $$('[data-plabel]', grid).forEach(b => b.onclick = () => {
+            const lb = b.dataset.plabel;
+            done(`#立绘 ${selected.name} ${lb}${pos ? ' ' + pos : ''}`);
+          });
+        }
+        hint.innerHTML = `在 <a href="#/people/${enc(selected.key)}" data-x-link>「${esc(selected.name)}」人物页</a> 可随时上传或替换更多整图立绘。`;
+        $$('[data-x-link]', d).forEach(a => a.onclick = () => done(null));
+      };
+      $('#piPerson', d).onchange = e => {
+        selected = people.find(p => p.key === e.target.value) || people[0];
+        draw();
+      };
+      $$('#piPos button', d).forEach(b => b.onclick = () => {
+        pos = b.dataset.pos;
+        $$('#piPos button', d).forEach(x => x.classList.toggle('on', x === b));
+      });
+      $('#piExit', d).onclick = () => done(`#退场 ${selected.name}`);
+      $$('[data-x]', d).forEach(b => b.onclick = () => done(null));
+      draw();
+    }).then(v => v || null);
+}
+
 // #场景：播一个公共事件。场景库里有名字的排前面，其它公共事件（比如「擦除一楼遮挡层」）也在列表里
 async function scenePicker() {
   const [sc, ce] = await Promise.all([
@@ -447,7 +557,7 @@ async function markDialog(cur = '') {
     <div class="dbody">
       <div class="csec"><span class="csec-t">这一页生效时，事件头顶一直显示</span><span class="faint">编辑器地图上也会标出来</span></div>
       <div class="balgrid">${presets.map(s => `<button type="button" data-mk="${esc(s)}"${s === cur ? ' class="on"' : ''}>${esc(s)}</button>`).join('')}</div>
-      <div class="cnew"><input id="mkText" maxlength="6" placeholder="也可以写短文字：ev、序章…" value="${esc(presets.includes(cur) ? '' : cur)}"><button type="button" class="small primary" id="mkOk">用这个</button></div>
+      <div class="cnew"><input id="mkText" maxlength="24" style="min-width:240px" placeholder="也可以写人物名或短文字：憧憬成为彼岸花、序章…" value="${esc(presets.includes(cur) ? '' : cur)}"><button type="button" class="small primary" id="mkOk">用这个</button></div>
       <label class="switch"><input type="checkbox" id="mkAll" checked><span>这个事件的所有页都用（同一事件的不同页是互斥的，选中就每一页都写）</span></label>
       <div class="fnote">气泡符号 = 每隔 2.5 秒冒一次气泡；文字 = 一直挂在头顶。</div>
     </div>

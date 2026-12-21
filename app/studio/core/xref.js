@@ -15,6 +15,7 @@ const { clockVariables } = require('./world-time.js');
 const catalog = ['item', 'weapon', 'armor'];
 const { readShop } = require('./shop.js');
 const { sheets: diagonalSheets } = require('./directions.js');
+const actorLooks = require('./actor-looks.js');
 const { rulesOf, describePassive } = require('./variable-rules.js');
 const layered = require('./layered-portrait.js');
 const Games = require('./games.js');
@@ -188,6 +189,12 @@ function createXref(project, describer) {
             }
             const stage = parseStageCmd(c);
             if (stage?.cmd === 'as' && stage.args?.sheet) add('sprite', stage.args.sheet + '#' + (Number(stage.args.index) || 0), 'set', at, i, '场景 · 扮演');
+            if (stage?.cmd === 'look') {
+              const aid = Number(stage.args?.actor) || 0;
+              if (aid) add('actor', aid, 'set', at, i, `换装：${stage.args.look || '默认'}`);
+              if (stage.args?.sheet) add('sprite', stage.args.sheet + '#' + (Number(stage.args.index) || 0), 'set', at, i, `换装：${stage.args.look || '默认'}`);
+              if (stage.args?.face) add('face', stage.args.face + '#' + (Number(stage.args.faceIndex) || 0), 'set', at, i, `换装：${stage.args.look || '默认'}`);
+            }
             break;
           }
           case 101: if (p[0]) add('face', p[0] + '#' + (p[1] || 0), 'say', at, i, t()); if (p[4]) for (const m of String(p[4]).matchAll(/\\N\[(\d+)\]/gi)) add('actor', m[1], 'say', at, i, t()); break;
@@ -232,12 +239,17 @@ function createXref(project, describer) {
       add('sprite', name + '#0', 'show', { type: 'system' }, -1, '绑定斜向站姿「' + pose + '」');
       add('sprite', pose + '#0', 'show', { type: 'system' }, -1, '「' + name + '」的斜向站姿');
     }
-    // 数据库角色的行走图 / 头像
+    // 数据库角色的行走图 / 头像及关联造型
+    const lookMap = actorLooks.all(system);
     for (const a of project.read('Actors.json') || []) {
       if (!a) continue;
       const at = { type: 'actor', actor: a.id };
       if (a.characterName) add('sprite', a.characterName + '#' + (a.characterIndex || 0), 'actor', at, -1, '角色的行走图');
       if (a.faceName) add('face', a.faceName + '#' + (a.faceIndex || 0), 'actor', at, -1, '角色的头像');
+      for (const look of lookMap[String(a.id)] || []) {
+        if (look.characterName) add('sprite', look.characterName + '#' + (look.characterIndex || 0), 'actor', at, -1, `角色关联小人「${look.name}」`);
+        if (look.faceName) add('face', look.faceName + '#' + (look.faceIndex || 0), 'actor', at, -1, `角色造型「${look.name}」头像`);
+      }
     }
     for (const [key, label] of [['boat', '小船'], ['ship', '大船'], ['airship', '飞艇']]) {
       const vehicle = system?.[key];

@@ -18,12 +18,15 @@ module.exports = function (ctx) {
   const passageOf = m => Effects.readPassage(m.note, m.width, m.height);
   const lightModeOf = m => m.rpgStudioLightMode === 'flashlight' ? 'flashlight' : 'circle';
   const lightsOf = Effects.readLights;
+  const daylightOf = Effects.readDaylight;
   const mapHash = (m, terrain = terrainOf(m), passage = passageOf(m)) => {
     const layers = [m.width, m.height, m.data, terrain];
     const lights = lightsOf(m);
-    // 空通行层和空光源列表沿用旧摘要。
+    const daylight = daylightOf(m);
+    // 空通行层、空光源列表和关闭状态沿用旧摘要。
     if (passage.length) layers.push(passage);
     if (lights.length) layers.push(lights);
+    if (daylight !== 'off') layers.push(daylight);
     return Maps.hashData(layers);
   };
   function writeLights(m, lights) {
@@ -31,6 +34,10 @@ module.exports = function (ctx) {
     else delete m.rpgStudioLights;
     delete m.rpgStudioLightRadius;
     delete m.rpgStudioLightMode;
+  }
+  function writeDaylight(m, daylight) {
+    if (daylight && daylight !== 'off') m.rpgStudioDaylight = daylight;
+    else delete m.rpgStudioDaylight;
   }
   function writeLayerNames(m, names) {
     const normalized = Effects.normalizeLayerNames(names);
@@ -72,7 +79,7 @@ module.exports = function (ctx) {
     return {
       id, name: info.name || '', displayName: m.displayName || '', width: m.width, height: m.height,
       tileset: project.label('tileset', m.tilesetId), parallax: m.parallaxName || '', note,
-      weather: Effects.readWeather(m.note), layerNames: Effects.readLayerNames(m), lightRadius: m.rpgStudioLightRadius || 0, lightMode: lightModeOf(m), lights: lightsOf(m), lightRanges: true,
+      weather: Effects.readWeather(m.note), layerNames: Effects.readLayerNames(m), walkLayer: Effects.readWalkLayer(m), lightRadius: m.rpgStudioLightRadius || 0, lightMode: lightModeOf(m), lights: lightsOf(m), daylight: daylightOf(m), lightRanges: true,
       bgm: (m.autoplayBgm && m.bgm && m.bgm.name) || '',
       props: { name: info.name || '', displayName: m.displayName || '', width: m.width, height: m.height, tilesetId: m.tilesetId, autoplayBgm: !!m.autoplayBgm, bgmName: (m.bgm && m.bgm.name) || '', bgsName: (m.autoplayBgs && m.bgs && m.bgs.name) || '', parallaxName: m.parallaxName || '', note, parentId: info.parentId || 0 },
       children: project.mapList().filter(x => x.parentId === id).length,
@@ -94,7 +101,7 @@ module.exports = function (ctx) {
     const missing = ts ? ts.names.filter(n => n && !project.findImage('tilesets', n)) : [];
     const parallax = { name: m.parallaxName || '', show: !!m.parallaxShow, found: !!(m.parallaxName && project.findImage('parallaxes', m.parallaxName)) };
     const terrain = terrainOf(m), passage = passageOf(m);
-    return { id, width: m.width, height: m.height, data: m.data || [], terrain, passage, layerNames: Effects.readLayerNames(m), lights: lightsOf(m), lightRanges: true,
+    return { id, width: m.width, height: m.height, data: m.data || [], terrain, passage, layerNames: Effects.readLayerNames(m), walkLayer: Effects.readWalkLayer(m), lights: lightsOf(m), daylight: daylightOf(m), foreground: Effects.readForeground(m), lightRanges: true,
       hash: mapHash(m, terrain, passage), tileset: ts, missing, parallax, scrollType: m.scrollType || 0, resizeLimit: Maps.MAX_SIZE };
   }
   const tilesetList = () => (project.read('Tilesets.json') || []).filter(t => t && t.id > 0).map(t => ({ id: t.id, name: t.name || '', mode: t.mode || 0, names: (t.tilesetNames || []).filter(Boolean).length }));
@@ -178,7 +185,11 @@ module.exports = function (ctx) {
           need(new Set(lights.map(Effects.lightKey)).size === lights.length, '同一格或主角只能放一个光源');
           if (JSON.stringify(lights) !== JSON.stringify(lightsOf(m))) writeLights(m, lights);
         }
-        if (terrain.length || passage.length || lightsOf(m).length) ensureEffects();
+        if (b.daylight !== undefined) {
+          need(Effects.validDaylight(b.daylight), '随时间光照模式不对');
+          if (b.daylight !== daylightOf(m)) writeDaylight(m, b.daylight);
+        }
+        if (terrain.length || passage.length || lightsOf(m).length || daylightOf(m) !== 'off' || Effects.readWalkLayer(m)) ensureEffects();
         m.data = b.data;
         hash = mapHash(m, terrain, passage);
       });
@@ -196,6 +207,22 @@ module.exports = function (ctx) {
         layerNames = writeLayerNames(m, b.layerNames);
       });
       return { layerNames };
+    },
+    'map/walk-layer'(T, b) {
+      const id = int(b.map, '地图编号不对');
+      const { walkLayer, previous } = b;
+      need(Effects.validWalkLayer(walkLayer), '请选择原生规则或第 1～4 层');
+      const mf = project.mapFile(id);
+      T.store.edit([mf], docs => {
+        const m = docs[mf];
+        need(m, '地图 ' + id + ' 不存在');
+        need(previous === undefined || Effects.readWalkLayer(m) === previous, '行走层已在别处修改，请刷新地图后再试');
+        if (walkLayer) {
+          ensureEffects();
+          m.rpgStudioWalkLayer = walkLayer;
+        } else delete m.rpgStudioWalkLayer;
+      });
+      return { walkLayer };
     },
     'map/weather'(T, b) {
       const id = int(b.map, '地图编号不对');

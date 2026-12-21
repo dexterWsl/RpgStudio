@@ -21,7 +21,7 @@ const marks = require('./marks.js');
 const { VOICE_PREFIX, validName, voiceBefore } = require('./audio-cues.js');
 
 const PLUGIN = 'RpgStudio_Stage';
-const VERSION = 24;
+const VERSION = 25;
 const DESCRIPTION = 'rpgStudio 演出：配音、场景音乐、光源、动作、弹窗和选项条件';
 const ENTRY = { name: PLUGIN, status: true, description: DESCRIPTION, parameters: {} };
 const PLUGIN_FILE = `js/plugins/${PLUGIN}.js`;
@@ -38,6 +38,7 @@ const COMMANDS = {
   speech: { text: '文字气泡', args: [['who', '谁'], ['text', '文字']] },
   act: { text: '动作', args: [['who', '谁'], ['steps', '步骤'], ['wait', '等做完']] },
   as: { text: '扮演', args: [['who', '谁'], ['sheet', '行走图'], ['index', '编号']] },
+  look: { text: '切换小人', args: [['actor', '角色'], ['look', '造型'], ['sheet', '行走图'], ['index', '编号'], ['face', '头像'], ['faceIndex', '头像编号']] },
   transfer: { text: '传送', args: [['who', '谁'], ['map', '地图'], ['x', 'X'], ['y', 'Y'], ['dir', '朝向'], ['steps', '到了以后']] },
   popup: { text: '文字输入弹窗', args: [['prompt', '提示'], ['key', '输入名称'], ['fallback', '默认值']] },
   popupName: { text: '用弹窗输入改名', args: [['actor', '角色（0 为主角）'], ['key', '输入名称']] },
@@ -201,6 +202,30 @@ const pluginSource = () => `//==================================================
  * @desc 行走图里的第几个（0~7）
  * @default 0
  *
+ * @command look
+ * @text 切换小人
+ * @desc 切换角色关联的小人造型，并同步刷新主角与地图上对应的 NPC
+ * @arg actor
+ * @text 角色
+ * @desc 角色编号（0 = 主角）
+ * @default 0
+ * @arg look
+ * @text 造型
+ * @desc 人物页关联的小人名称；默认 = 恢复原貌
+ * @default 默认
+ * @arg sheet
+ * @text 行走图
+ * @default
+ * @arg index
+ * @text 编号
+ * @default 0
+ * @arg face
+ * @text 头像
+ * @default
+ * @arg faceIndex
+ * @text 头像编号
+ * @default 0
+ *
  * @command transfer
  * @text 传送
  * @desc 在场景里：传送完、场景播完自动回到原来的地方
@@ -298,8 +323,9 @@ const pluginSource = () => `//==================================================
   function addFloat(interp, who, text, speech) {
     text = String(text || "");
     if (!text || ambientBusy(interp)) return;
-    const screen = String(who || "").trim() === "画面";
-    const ch = screen ? null : findCharacter(interp, who);
+    const isCharObj = who && typeof who === "object" && (who === $gamePlayer || typeof who.eventId === "function");
+    const screen = !isCharObj && (String(who || "").trim() === "画面" || who === null);
+    const ch = isCharObj ? who : (screen ? null : findCharacter(interp, who));
     if (!screen && !ch) return;
     const len = [...text].length;
     const life = Math.min(480, 170 + len * 7);
@@ -315,6 +341,7 @@ const pluginSource = () => `//==================================================
     }
     list.push(f);
   }
+  window.RpgStudioStageFloat = (who, text, speech = false) => addFloat(null, who, text, speech);
 
   function Sprite_RsFloat() { this.initialize(...arguments); }
   Sprite_RsFloat.prototype = Object.create(Sprite.prototype);
@@ -992,10 +1019,80 @@ const pluginSource = () => `//==================================================
     masks[current] = next;
     SceneManager._scene?._spriteset?._tilemap?.refresh();
   }
+  // ---------- 人物换装：切换关联小人并同步刷新主角/队友与地图 NPC ----------
+  function findActorLook(actorId, lookName) {
+    const list = $dataSystem && $dataSystem.rpgStudioActorLooks && $dataSystem.rpgStudioActorLooks[String(actorId)];
+    if (!Array.isArray(list)) return null;
+    return list.find(x => x && x.name === lookName) || null;
+  }
+  function eventMatchesActor(ev, actor, data) {
+    const pg = ev && ev.page && ev.page();
+    if (!pg) return false;
+    const im = pg.image || {};
+    const name = String((actor && actor.name()) || (data && data.name) || "").trim();
+    const evName = String((ev.event && ev.event() && ev.event().name) || "").trim();
+    const byName = !!(name && (evName === name || evName.startsWith(name + "·") || evName.startsWith(name + "/") || evName.split("/").includes(name)));
+    const defSheet = String((data && data.characterName) || ""), defIndex = Number(data && data.characterIndex) || 0;
+    const byDef = !!(defSheet && im.characterName === defSheet && (Number(im.characterIndex) || 0) === defIndex);
+    return byName || byDef;
+  }
+  function syncActorMapEvents(actorId) {
+    if (!$gameMap || !$gameMap.events) return;
+    const actor = $gameActors.actor(actorId), data = $dataActors && $dataActors[actorId];
+    if (!actor || !data) return;
+    for (const ev of $gameMap.events()) {
+      if (!eventMatchesActor(ev, actor, data)) continue;
+      const pg = ev.page();
+      const im = (pg && pg.image) || {};
+      if (actor._rsLook && actor._rsLook.sheet) ev.setImage(actor._rsLook.sheet, Number(actor._rsLook.index) || 0);
+      else if (im.characterName) ev.setImage(im.characterName, Number(im.characterIndex) || 0);
+    }
+  }
+  function applyLook(a) {
+    const actorId = Number(a.actor) || ($gameParty.leader() ? $gameParty.leader().actorId() : 0);
+    const actor = actorId ? $gameActors.actor(actorId) : null;
+    const data = actorId && $dataActors ? $dataActors[actorId] : null;
+    if (!actor || !data) return;
+    const lookName = String(a.look || "").trim();
+    if (!lookName || lookName === "默认") {
+      actor._rsLook = null;
+      actor.setCharacterImage(data.characterName || "", Number(data.characterIndex) || 0);
+      actor.setFaceImage(data.faceName || "", Number(data.faceIndex) || 0);
+    } else {
+      const reg = findActorLook(actorId, lookName);
+      const sheet = (reg && reg.characterName) || String(a.sheet || "");
+      const index = reg ? (Number(reg.characterIndex) || 0) : (Number(a.index) || 0);
+      const face = (reg && reg.faceName) || String(a.face || "");
+      const faceIndex = reg ? (Number(reg.faceIndex) || 0) : (Number(a.faceIndex) || 0);
+      if (!sheet) return;
+      actor._rsLook = { name: lookName, sheet, index, face, faceIndex };
+      actor.setCharacterImage(sheet, index);
+      if (face) actor.setFaceImage(face, faceIndex);
+    }
+    $gamePlayer.refresh();
+    syncActorMapEvents(actorId);
+  }
+  const _setupPageSettings = Game_Event.prototype.setupPageSettings;
+  Game_Event.prototype.setupPageSettings = function() {
+    _setupPageSettings.call(this);
+    if (!$gameActors || !$dataActors) return;
+    for (let i = 1; i < $dataActors.length; i++) {
+      const data = $dataActors[i];
+      if (!data) continue;
+      const actor = $gameActors._data && $gameActors._data[i];
+      if (!actor || !actor._rsLook || !actor._rsLook.sheet) continue;
+      if (eventMatchesActor(this, actor, data)) {
+        this.setImage(actor._rsLook.sheet, Number(actor._rsLook.index) || 0);
+        break;
+      }
+    }
+  };
+
   const run = (interp, cmd, a) => {
     if (cmd === "float" || cmd === "speech") addFloat(interp, a.who, a.text, cmd === "speech");
     else if (cmd === "act") act(interp, a.who, a.steps, yes(a.wait));
     else if (cmd === "as") actAs(interp, a);
+    else if (cmd === "look") applyLook(a);
     else if (cmd === "transfer") sceneTransfer(interp, a);
     else if (cmd === "bgm") sceneBgm(interp, a.name, yes(a.ending));
     else if (cmd === "light" && !$gameParty.inBattle()) $gameMap.rpgStudioSetLight?.(a.target, yes(a.on));

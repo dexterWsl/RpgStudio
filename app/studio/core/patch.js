@@ -31,6 +31,7 @@ const PLUGIN_RELS = [
   'js/plugins.js', stage.PLUGIN_FILE, mapEffects.PLUGIN_FILE, variableRules.PLUGIN_FILE,
   require('./games').PLUGIN_FILE, quests.PLUGIN_FILE, worldTime.PLUGIN_FILE, mapEnemies.PLUGIN_FILE, shop.PLUGIN_FILE,
   directions.PLUGIN_FILE, animated.PLUGIN_FILE, layered.PLUGIN_FILE, pageConditions.PLUGIN_FILE,
+  require('./custom-menu.js').PLUGIN_FILE,
 ];
 
 const abs = (root, rel) => path.join(root, ...String(rel || '').split('/'));

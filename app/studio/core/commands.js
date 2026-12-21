@@ -330,7 +330,7 @@ function createDescriber(project, opts = {}) {
       case 'speech': return `文字气泡（${s('who') || '本事件'}）：${short(s('text'), 40)}`;
       case 'act': return `动作：${s('who')} ${s('steps')}${s('wait') === 'false' ? '（不等）' : ''}`;
       case 'bgm': return s('ending') === 'true' ? '结束场景音乐「' + s('name') + '」' : '播放场景音乐「' + s('name') + '」';
-      case 'light': return (s('on') === 'true' ? '点亮' : '关闭') + (a.target === 'player' ? '主角光源' : '地图光源（' + s('target') + '）');
+      case 'light': return (s('on') === 'true' ? '点亮' : '关闭') + (a.target === 'player' ? '主角光源' : a.target === 'room' ? '本室室内照明灯' : '地图光源（' + s('target') + '）');
       case 'lightRange': return '调整' + (a.target === 'player' ? '主角光源' : '地图光源（' + s('target') + '）') +
         '，距离 ' + s('radius') + ' 格，张角 ' + s('angle') + '°';
       case 'tileLayer': {
@@ -339,6 +339,11 @@ function createDescriber(project, opts = {}) {
         return (s('show') === 'true' ? '显示' : '隐藏') + '地图第 ' + s('layer') + ' 层' + (note ? `「${note}」` : '');
       }
       case 'as': return ['主角', '玩家', ''].includes(s('who')) ? '换回主角的样子' : `扮演 ${s('who')}${s('sheet') ? `（行走图 ${s('sheet')} ${Number(a.index) || 0}）` : ''}：主角的小人换成${s('who')}，场景播完换回`;
+      case 'look': {
+        const who = Number(a.actor) ? L('actor', Number(a.actor)) : '主角';
+        const look = s('look') || '默认';
+        return look === '默认' ? `${who} 换回默认小人` : `${who} 换装为「${look}」${s('sheet') ? `（${s('sheet')}${Number(a.index) ? ' 第 ' + (Number(a.index) + 1) + ' 个' : ''}）` : ''}`;
+      }
       case 'transfer': return `传送${s('who') ? `（换成${s('who')}演）` : ''}到 ${L('map', Number(a.map))} (${Number(a.x)}, ${Number(a.y)})${DIRS[a.dir] && Number(a.dir) ? '，朝' + DIRS[a.dir] : ''}${s('steps') ? '，到了以后 ' + s('steps') : ''}`;
     }
     return '';

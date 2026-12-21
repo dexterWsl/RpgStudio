@@ -68,6 +68,24 @@ async function test() {
     assert.deepEqual(old.lights, []);
     assert.equal(old.hash, Maps.hashData([old.width, old.height, old.data, old.terrain]));
     assert.equal((await api('map?id=1')).props.note, note);
+    assert.equal(old.walkLayer, 0);
+    assert(!Object.hasOwn(studio.project.map(1), 'rpgStudioWalkLayer'));
+    await api('map/walk-layer', { map: 1, walkLayer: 5 }, 400);
+    assert.equal((await api('map/walk-layer', { map: 1, previous: 0, walkLayer: 3 })).walkLayer, 3);
+    assert.equal((await api('map?id=1')).walkLayer, 3);
+    assert.equal((await api('maptiles?id=1')).hash, old.hash);
+    await api('map/walk-layer', { map: 1, previous: 0, walkLayer: 2 }, 400);
+
+    // 相同的一叠图块，原生把不可通行的树冠当作阻挡，自定行走层只看下面的地面。
+    const stack = { width: 2, height: 1, data: [0, 0, 0, 0, 1, 2, 2, 1] };
+    const flags = [0x10, 0x00, 0x0f];
+    assert(!Maps.passable(stack, flags, 0, 0));
+    assert(Maps.passable(stack, flags, 1, 0));
+    stack.rpgStudioWalkLayer = 3;
+    assert(Maps.passable(stack, flags, 0, 0));
+    assert(!Maps.passable(stack, flags, 1, 0));
+    assert.equal(Effects.walkTileFlag(stack, flags, 0, 0, [2]), 0x0f);
+
     const terrain = new Array(old.width * old.height).fill(0);
     terrain[0] = Effects.cell(0, 6);
     terrain[1] = Effects.cell(1, 0);
@@ -139,7 +157,10 @@ async function test() {
     assert.deepEqual(copied.passage, resized.passage);
     assert.deepEqual((await api('map?id=' + copy.id)).weather, weather);
     assert.deepEqual(copied.lights, lights);
+    assert.equal(copied.walkLayer, 3);
     assert.equal((await api('map?id=' + copy.id)).props.note, '更新备注');
+    await api('map/walk-layer', { map: 1, previous: 3, walkLayer: 0 });
+    assert(!Object.hasOwn(studio.project.map(1), 'rpgStudioWalkLayer'));
 
     const clearedTerrain = await api('map/tiles', { map: 1, hash: resized.hash, data: resized.data, terrain: new Array(6).fill(0) });
     assert.deepEqual((await api('maptiles?id=1')).passage, resized.passage);
@@ -166,12 +187,35 @@ async function test() {
     const exportedMap = JSON.parse(fs.readFileSync(copyFile, 'utf8'));
     assert.deepEqual(Effects.readPassage(exportedMap.note, exportedMap.width, exportedMap.height), resized.passage);
     assert.deepEqual(Effects.readLights(exportedMap), lights);
+    assert.equal(Effects.readWalkLayer(exportedMap), 3);
     const tilesFile = path.join(temp, 'Tilesets.json');
     await extractEntry(zipFile, exported.find(file => file.name === 'data/Tilesets.json'), tilesFile);
     const exportedTiles = JSON.parse(fs.readFileSync(tilesFile, 'utf8'))[1];
     assert.equal(exportedTiles.flags[2], 0x8f);
     assert.deepEqual(exportedTiles.rpgStudioTileRules[2816], { blockLight: true });
-    console.log('地图通行、光源、批量图块规则与挡光、天气、地图缩放和复制、插件导出均通过');
+
+    // 验证室外→室内日夜机制（role: indoor/emergency、宵禁断电、#光源 室内 开/关 双向写法）
+    const roomLights = [
+      Effects.normalizeLight({ target: 'tile', x: 1, y: 1, mode: 'window', radius: 4, direction: 6, brightness: 90, enabled: true, layer: 0, interact: false }),
+      Effects.normalizeLight({ target: 'tile', x: 1, y: 0, mode: 'circle', radius: 5, direction: 2, brightness: 92, enabled: false, layer: 0, interact: false, role: 'indoor', color: '#ffe4ad' }),
+      Effects.normalizeLight({ target: 'player', mode: 'circle', radius: 3.5, brightness: 85, enabled: true, role: 'emergency' }),
+    ];
+    assert.equal(roomLights[1].role, 'indoor');
+    assert.equal(roomLights[2].role, 'emergency');
+    assert.equal(Effects.computeLightingStatus('indoor', roomLights, 720, 1, 1).source, 'outdoor');
+    assert.equal(Effects.computeLightingStatus('indoor', roomLights, 1185, 1, 1).source, 'moonlight');
+    assert.equal(Effects.computeLightingStatus('indoor', roomLights, 1350, 1, 1).source, 'flashlight');
+    const roomOnLights = roomLights.map(l => l.role === 'indoor' ? { ...l, enabled: true } : l);
+    assert.equal(Effects.computeLightingStatus('indoor', roomOnLights, 1185, 1, 1).source, 'indoor');
+    assert.equal(Effects.computeLightingStatus('indoor', roomOnLights, 1350, 1, 1).source, 'flashlight');
+    const { createScript } = require('../core/script.js');
+    const scriptApi = createScript(studio.project);
+    const roomItems = scriptApi.parseScript('#光源 室内 开\n#光源 室内 关', { mapId: 1 });
+    const roomCmds = scriptApi.scriptCommands(roomItems);
+    const roomOut = roomCmds.filter(c => c.code === 357).map(c => scriptApi.stagingLine(c)).join('\n');
+    assert.equal(roomOut, '#光源 室内 开\n#光源 室内 关');
+
+    console.log('地图通行、光源、室内日夜与宵禁切换、批量图块规则与挡光、天气、地图缩放和复制、插件导出均通过');
   } finally {
     server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));

@@ -5,6 +5,7 @@
 const { need, int } = require('../lib/util.js');
 const { TRIGGERS, CE_TRIGGERS } = require('../core/commands.js');
 const Profiles = require('../profiles/index.js');
+const spriteFrames = require('../core/sprite-frames.js');
 module.exports = function (ctx) {
   const { project, where, hint, tools, opts } = ctx;
   const V = ctx.views;
@@ -72,6 +73,7 @@ module.exports = function (ctx) {
       profiles: Profiles.list(),
       pictures: { ...ctx.picOptions(), fromProfile: prof.pictures, custom: !!s.pictures },
       messageStyle: project.messageStyle(),
+      spriteFrames: spriteFrames.all(project.sys()),
       canConfigure: ctx.canConfigure(),
       variableRules: true,
       links: ctx.isBuiltin() ? ((typeof opts.links === 'function' ? opts.links() : opts.links) || []) : [],

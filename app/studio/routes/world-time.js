@@ -50,14 +50,24 @@ module.exports = function (ctx) {
         const actor = int(b.actor, '人物编号不对');
         need(project.has('actor', actor), '找不到这个人物');
         need(Array.isArray(b.rows) && b.rows.length <= 32, '每日可以设置最多 32 个时段');
+        const previous = World.worldOf(project.sys()).schedules[actor] || [];
         const rows = b.rows.map(row => {
           const start = int(row.start), end = int(row.end), map = int(row.map), event = int(row.event);
           need(start >= 0 && start < 1440 && end >= 0 && end <= 1440 && start !== end, '请选择有效的开始和结束时间');
           need(project.has('map', map) && event > 0, '请选择地图和事件');
-          return { start, end, map, event };
+          const old = previous.find(p => p.map === map && p.event === event && p.start === start && p.end === end);
+          const out = { start, end, map, event };
+          if (Array.isArray(row.waypoints)) out.waypoints = row.waypoints;
+          else if (old?.waypoints) out.waypoints = old.waypoints;
+          if (row.door) out.door = row.door;
+          else if (old?.door) out.door = old.door;
+          if (row.activity) out.activity = String(row.activity);
+          else if (old?.activity) out.activity = old.activity;
+          if (row.speed) out.speed = Number(row.speed);
+          else if (old?.speed) out.speed = old.speed;
+          return out;
         }).sort((a, b) => a.start - b.start);
         need(!rows.some((a, i) => rows.slice(i + 1).some(b => overlap(a, b))), '同一人物在同一时间只能有一个地点，请调整重叠的时段');
-        const previous = World.worldOf(project.sys()).schedules[actor] || [];
         const mapIds = [...new Set([...previous, ...rows].map(row => row.map))].filter(id => project.has('map', id));
         T.store.edit(['System.json', ...mapIds.map(project.mapFile)], docs => {
           const system = docs['System.json'], world = World.worldOf(system), marker = World.scheduleTag(actor);

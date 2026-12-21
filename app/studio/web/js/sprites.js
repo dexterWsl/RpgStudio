@@ -6,6 +6,7 @@ async function viewSprites(main, sub) {
   sub = sub === 'faces' ? 'faces' : 'characters';
   main.innerHTML = '<div class="loading">正在读取小人…</div>';
   const r = await api('sheets?sub=' + sub);
+  if (sub === 'characters' && S.project) S.project.spriteFrames = r.frames || {};
   let q = '', filter = 'all';
   main.innerHTML = `<div class="page wide">
     <div class="crumbs"><a href="#/people">人物</a><span>›</span><span>小人库</span></div>
@@ -14,27 +15,34 @@ async function viewSprites(main, sub) {
       <span class="dim" id="spriteSheetCount">${r.sheets.length} 张图</span><span class="sp"></span>
       ${r.canWrite && sub === 'characters' ? '<a class="tag" href="#/sprites/doll">纸娃娃制作</a>' : ''}
       ${r.canWrite && sub === 'characters' ? '<button class="small" id="upFour">从四视图做</button>' : ''}
+      ${r.canWrite && sub === 'characters' ? '<button class="small" id="upMultiFrame" title="把多张序列帧 PNG 拼成不限帧数的流畅行走图">多帧拼图</button>' : ''}
       ${r.canWrite ? `<button class="primary small" id="upNew">上传${sub === 'faces' ? '头像' : '小人'}</button>` : ''}</div>
     <div class="filters"><input type="search" id="sq" placeholder="按图名筛选"><div class="seg" id="sf"><button data-f="all" class="on">全部</button><button data-f="used">用到的</button><button data-f="unused">没用到的</button></div>
-      <span class="dim" style="font-size:12.5px">点一个${sub === 'faces' ? '头像' : '小人'}看它用在哪里、替换或调整</span></div>
+      <span class="dim" style="font-size:12.5px">点一个${sub === 'faces' ? '头像' : '小人'}看它用在哪里、替换、调整或设置多帧动画</span></div>
     <div id="sgrid" class="sheetgrid big"></div>
   </div>`;
   const grid = $('#sgrid', main);
   const count = $('#spriteSheetCount', main);
   const onDeleted = (name, remaining) => {
-    if (!remaining) r.sheets = r.sheets.filter(s => s.name !== name);
+    if (!remaining) {
+      r.sheets = r.sheets.filter(s => s.name !== name);
+      if (S.project?.spriteFrames) delete S.project.spriteFrames[name];
+    }
     if (!grid.isConnected) return;
     count.textContent = `${r.sheets.length} 张图`;
     draw();
   };
   const draw = () => {
     const list = r.sheets.filter(s => (!q || s.name.toLowerCase().includes(q)) && (filter === 'all' || (filter === 'used' ? Object.keys(s.uses).length : !Object.keys(s.uses).length)));
-    grid.innerHTML = list.map(s => `<div class="sheet card"><div class="sheetname">${esc(s.name)}${s.big ? ' <span class="faint">单人</span>' : ''}${s.object ? ' <span class="faint">物件</span>' : ''}</div>
-      <div class="sheetchars ${sub === 'faces' ? 'faces' : ''}">${(s.big ? [0] : [0, 1, 2, 3, 4, 5, 6, 7]).map(i => `<button class="schar" data-n="${esc(s.name)}" data-i="${i}" title="${s.uses[i] ? '用在 ' + s.uses[i] + ' 处' : '没被用到'}">${s.uses[i] ? `<em>${s.uses[i]}</em>` : ''}</button>`).join('')}</div></div>`).join('') || '<div class="empty">没有符合的图</div>';
+    grid.innerHTML = list.map(s => {
+      const spec = sub === 'characters' ? spriteFrameSpec(s.name) : null;
+      return `<div class="sheet card"><div class="sheetname">${esc(s.name)}${s.big ? ' <span class="faint">单人</span>' : ''}${s.object ? ' <span class="faint">物件</span>' : ''}${spec && spec.custom ? ` <span class="fbadge">${spec.frames}帧</span>` : ''}</div>
+      <div class="sheetchars ${sub === 'faces' ? 'faces' : ''}">${(s.big ? [0] : [0, 1, 2, 3, 4, 5, 6, 7]).map(i => `<button class="schar" data-n="${esc(s.name)}" data-i="${i}" title="${s.uses[i] ? '用在 ' + s.uses[i] + ' 处' : '没被用到'}">${s.uses[i] ? `<em>${s.uses[i]}</em>` : ''}</button>`).join('')}</div></div>`;
+    }).join('') || '<div class="empty">没有符合的图</div>';
     $$('.schar', grid).forEach(b => {
       const em = $('em', b);
       mountSprite(b, b.dataset.n, Number(b.dataset.i), 2, sub === 'faces' ? 64 : 44, false, sub).then(() => { if (em) b.appendChild(em); });
-      b.onclick = () => { $$('.schar.on', grid).forEach(x => x.classList.remove('on')); b.classList.add('on'); showSheetChar(sub, b.dataset.n, Number(b.dataset.i), r.canWrite, onDeleted); };
+      b.onclick = () => { $$('.schar.on', grid).forEach(x => x.classList.remove('on')); b.classList.add('on'); showSheetChar(sub, b.dataset.n, Number(b.dataset.i), r.canWrite, onDeleted, draw); };
     });
   };
   $$('[data-sub]', main).forEach(b => b.onclick = () => go('#/sprites/' + b.dataset.sub));
@@ -42,10 +50,11 @@ async function viewSprites(main, sub) {
   $$('#sf button').forEach(b => b.onclick = () => { filter = b.dataset.f; $$('#sf button').forEach(x => x.classList.toggle('on', x === b)); draw(); });
   if ($('#upNew')) $('#upNew').onclick = () => uploadDialog(sub, null);
   if ($('#upFour')) $('#upFour').onclick = fourViewDialog;
+  if ($('#upMultiFrame')) $('#upMultiFrame').onclick = multiFrameDialog;
   draw();
 }
-// 右栏：一个小人用在哪里 + 替换 / 调整
-async function showSheetChar(sub, name, index, canWrite, onDeleted) {
+// 右栏：一个小人用在哪里 + 替换 / 调整 / 多帧动画设置
+async function showSheetChar(sub, name, index, canWrite, onDeleted, onChanged) {
   const side = $('#side');
   $('#shell').classList.remove('noside');
   side.innerHTML = '<div class="side-in loading">正在查找…</div>';
@@ -54,15 +63,22 @@ async function showSheetChar(sub, name, index, canWrite, onDeleted) {
     if (S.side === selection) { closeSide(); toast(e.message, true); }
   });
   if (!r || S.side !== selection) return;
+  if (sub === 'characters' && S.project) {
+    S.project.spriteFrames = S.project.spriteFrames || {};
+    if (r.frameSpec) S.project.spriteFrames[name] = r.frameSpec;
+    else delete S.project.spriteFrames[name];
+  }
   const big = sub === 'characters' && isBigSheet(name);
+  const spec = sub === 'characters' ? spriteFrameSpec(name, r.frameSpec) : null;
   const otherRefs = (r.sheetRefs || []).filter(x => Number(x.id.slice(x.id.lastIndexOf('#') + 1)) !== index);
   const refLink = x => `<a class="refitem" href="${x.at.type === 'actor' ? '#/people/a' + x.at.actor : hrefOf(x.at)}"><div class="w">${esc(x.where)}</div><div class="t">${esc(x.text)}</div></a>`;
   side.innerHTML = `<div class="side-in">
     <button class="quiet small sideclose" id="sideX">关闭</button>
     <h2>${esc(name)}${big ? '' : ` · 第 ${index + 1} 个`}</h2>
+    ${spec ? `<div class="dim" style="font-size:12px;margin-top:2px">${spec.frames} 帧行走 · ${spec.loop === 'cycle' ? '顺播循环' : '往返摆动'} · 站立第 ${spec.idle + 1} 帧 · ${spec.speed}× 速度</div>` : ''}
     <div class="pbig side">${sub === 'faces' ? '<span class="pdir" data-dir="2"></span>' : ['2', '4', '6', '8'].map(d => `<span class="pdir" data-dir="${d}"></span>`).join('')}</div>
     ${r.diagonal ? `<div class="pbig side">${[[2, '左下'], [4, '右下'], [6, '左上'], [8, '右上']].map(([dir, label]) => `<span class="pdir" data-diagonal="${dir}" title="${label}"></span>`).join('')}</div>` : ''}
-    ${canWrite ? `<div class="edbar"><button class="small" id="scReplace">替换成上传的图</button>${sub === 'characters' ? '<button class="small" id="scAdjust">调整</button><button class="small" id="scDiagonal">斜向站姿</button>' : ''}
+    ${canWrite ? `<div class="edbar"><button class="small" id="scReplace">替换成上传的图</button>${sub === 'characters' ? '<button class="small" id="scFrames">帧数与动画</button><button class="small" id="scAdjust">调整</button><button class="small" id="scDiagonal">斜向站姿</button>' : ''}
       ${r.canDelete ? `<button class="small danger" id="scDelete" ${r.sheetRefs.length ? 'disabled' : ''}>删除整张图</button>` : ''}</div>` : ''}
     ${canWrite && r.canDelete && r.sheetRefs.length ? '<div class="fnote">这张图仍在使用，请先更换下方引用的图像。</div>' : ''}
     ${canWrite && r.canDelete === false ? '<div class="fnote">这张图位于当前工程的可删除目录之外。</div>' : ''}
@@ -74,9 +90,16 @@ async function showSheetChar(sub, name, index, canWrite, onDeleted) {
   $$('[data-diagonal]', side).forEach(el => mountSprite(el, r.diagonal, index, Number(el.dataset.diagonal), 56, false, sub));
   $('#sideX').onclick = closeSide;
   if ($('#scReplace')) $('#scReplace').onclick = () => uploadDialog(sub, { name, index, big });
+  if ($('#scFrames')) $('#scFrames').onclick = async () => {
+    const changed = await spriteFramesDialog(name, index, r.frameSpec);
+    if (changed && S.side === selection) {
+      if (onChanged) onChanged();
+      await showSheetChar(sub, name, index, canWrite, onDeleted, onChanged);
+    }
+  };
   if ($('#scAdjust')) $('#scAdjust').onclick = () => adjustDialog(name, index);
   if ($('#scDiagonal')) $('#scDiagonal').onclick = async () => {
-    try { if (await diagonalSheetDialog(name, r.diagonal) && S.side === selection) await showSheetChar(sub, name, index, canWrite, onDeleted); }
+    try { if (await diagonalSheetDialog(name, r.diagonal) && S.side === selection) await showSheetChar(sub, name, index, canWrite, onDeleted, onChanged); }
     catch (e) { toast(e.message, true); }
   };
   const remove = $('#scDelete', side);
@@ -121,26 +144,178 @@ function showSpriteGuide(box, guide, previewSample) {
   if (sample) mountSprite($('.sprguide-sprite', box), sample.name, sample.index, 2, 50, true, 'characters');
   if (sample && previewSample) $('[data-guide-sample]', box).onclick = () => previewSample(sample);
 }
-// 猜上传的是单人图（3×4 帧）还是 8 人图（12×8 帧）：帧越接近方形越像
+// 猜上传的是单人图（N×4 帧）还是 8 人图（4N×8 帧）：优先常见 3/4/6/8/10/12/16 帧，帧越接近方形越像
 function guessLayout(im) {
   const w = im.naturalWidth, h = im.naturalHeight, opts = [];
-  if (w % 3 === 0 && h % 4 === 0) opts.push({ kind: 'single', fw: w / 3, fh: h / 4 });
-  if (w % 12 === 0 && h % 8 === 0) opts.push({ kind: 'sheet', fw: w / 12, fh: h / 8 });
-  opts.sort((a, b) => Math.abs(Math.log(a.fw / a.fh)) - Math.abs(Math.log(b.fw / b.fh)));
+  const seen = new Set();
+  const push = (kind, frames, fw, fh) => {
+    const key = kind + ':' + frames;
+    if (seen.has(key) || fw < 8 || fh < 8) return;
+    seen.add(key);
+    const ratio = Math.abs(Math.log(fw / fh));
+    const bonus = frames === 3 ? -0.15 : [4, 6, 8, 12].includes(frames) ? -0.05 : 0;
+    opts.push({ kind, frames, fw, fh, score: ratio + bonus });
+  };
+  if (h % 4 === 0) {
+    const fh = h / 4;
+    for (let frames = 2; frames <= 32; frames++) {
+      if (w % frames !== 0) continue;
+      const fw = w / frames;
+      if (fw / fh >= 0.35 && fw / fh <= 2.2) push('single', frames, fw, fh);
+    }
+    if (w % 3 === 0) push('single', 3, w / 3, fh);
+  }
+  if (h % 8 === 0) {
+    const fh = h / 8;
+    for (const frames of [3, 4, 6, 8]) {
+      if (w % (frames * 4) === 0) push('sheet', frames, w / (frames * 4), fh);
+    }
+  }
+  opts.sort((a, b) => a.score - b.score);
   return opts;
 }
+
+// 渲染任意整张单人/8人图的四向动态预览（上传/帧数设置弹窗复用）
+function mountLiveSheetPreview(container, im, big, index, spec) {
+  container.innerHTML = '';
+  if (!im || !spec || !(spec.frames >= 2)) return () => {};
+  const frames = spec.frames;
+  const cols = big ? frames : frames * 4;
+  const rows = big ? 4 : 8;
+  const pw = im.naturalWidth / cols, ph = im.naturalHeight / rows;
+  if (!Number.isFinite(pw) || !Number.isFinite(ph) || pw < 1 || ph < 1) return () => {};
+  const ci = big ? 0 : (index || 0);
+  const bx = (ci % 4) * frames * pw, by = Math.floor(ci / 4) * 4 * ph;
+  const scale = 56 / Math.max(pw, ph);
+  const cvs = [0, 1, 2, 3].map(row => {
+    const cv = document.createElement('canvas');
+    cv.width = Math.max(1, Math.round(pw)); cv.height = Math.max(1, Math.round(ph));
+    cv.className = 'sprcv';
+    cv.style.width = Math.round(pw * scale) + 'px';
+    cv.style.height = Math.round(ph * scale) + 'px';
+    cv.dataset.row = row;
+    container.appendChild(cv);
+    return cv;
+  });
+  let step = 0;
+  const draw = pat => {
+    const col = ((pat % frames) + frames) % frames;
+    for (const cv of cvs) {
+      const ctx = cv.getContext('2d');
+      ctx.clearRect(0, 0, cv.width, cv.height);
+      ctx.drawImage(im, bx + col * pw, by + Number(cv.dataset.row) * ph, pw, ph, 0, 0, cv.width, cv.height);
+    }
+  };
+  draw(spec.idle);
+  if (typeof reduceMotion !== 'undefined' && reduceMotion) return () => {};
+  const wait = Math.max(45, Math.round(190 * (3 / frames) / (spec.speed || 1)));
+  const timer = setInterval(() => {
+    if (!container.isConnected) { clearInterval(timer); return; }
+    step++;
+    draw(spritePatternAt(spec, step));
+  }, wait);
+  return () => clearInterval(timer);
+}
+
+// ---------- 修改已有行走图的帧数与动画配置 ----------
+async function spriteFramesDialog(name, index, currentSpec) {
+  const sheet = await loadSheet(name);
+  if (!sheet) { toast('原图读不出来', true); return false; }
+  const big = isBigSheet(name);
+  const init = spriteFrameSpec(name, currentSpec);
+  const validFrames = [];
+  for (let n = 2; n <= 32; n++) {
+    if (sheet.naturalWidth % (big ? n : n * 4) === 0) validFrames.push(n);
+  }
+  let st = { frames: init.frames, idle: init.idle, loop: init.loop, speed: init.speed };
+  return openDialog(`<header><h3>帧数与动画 · ${esc(name)}</h3><button type="button" class="quiet small" data-x>取消</button></header>
+    <div class="dbody">
+      <div class="adjprev" id="sfPrev"></div>
+      <div class="dim" style="font-size:12px;margin-bottom:8px">图片尺寸 ${sheet.naturalWidth} × ${sheet.naturalHeight} px（${big ? '单人图' : '8 人图'}），每帧 <span id="sfCell"></span></div>
+      <div class="fgrid">
+        <label for="sfFrames">每行帧数</label>
+        <div class="sf-frames-row">
+          <input id="sfFrames" type="number" min="2" max="64" value="${st.frames}" style="width:82px">
+          <div class="sf-quick">${validFrames.slice(0, 8).map(n => `<button type="button" class="small quiet ${n === st.frames ? 'on' : ''}" data-fn="${n}">${n}帧</button>`).join('')}</div>
+        </div>
+        <label for="sfIdle">站立帧</label>
+        <select id="sfIdle"></select>
+        <label for="sfLoop">循环方式</label>
+        <select id="sfLoop">
+          <option value="cycle" ${st.loop === 'cycle' ? 'selected' : ''}>顺播循环（1 → 2 → … → N，适合多帧走路）</option>
+          <option value="pingpong" ${st.loop === 'pingpong' ? 'selected' : ''}>往返摆动（1 → 2 → … → N → … → 2，RPG Maker 默认）</option>
+        </select>
+        <label for="sfSpeed">步频倍率</label>
+        <span style="display:flex;gap:8px;align-items:center"><input id="sfSpeed" type="range" min="0.25" max="3" step="0.05" value="${st.speed}" style="flex:1"><span class="num" id="sfSpeedV">${st.speed}×</span></span>
+      </div>
+      <div class="fnote" style="margin-top:8px">多帧行走图会写入工程并自动启用「RpgStudio_SpriteFrames」插件，编辑器与试玩/导出效果一致。</div>
+      <div id="sfErr"></div>
+    </div>
+    <footer><button type="button" class="quiet" data-reset>恢复默认 3 帧</button><span class="sp"></span><button type="button" data-x>取消</button><button type="button" class="primary" data-ok>保存设置</button></footer>`,
+    (d, done) => {
+      let stop = () => {};
+      const fillIdle = () => {
+        const sel = $('#sfIdle', d);
+        if (st.idle >= st.frames) st.idle = st.frames === 3 ? 1 : 0;
+        sel.innerHTML = Array.from({ length: st.frames }, (_, i) => `<option value="${i}" ${i === st.idle ? 'selected' : ''}>第 ${i + 1} 帧（索引 ${i}）</option>`).join('');
+      };
+      const repaint = () => {
+        stop();
+        fillIdle();
+        const cols = big ? st.frames : st.frames * 4, rows = big ? 4 : 8;
+        const ok = sheet.naturalWidth % cols === 0 && sheet.naturalHeight % rows === 0;
+        $('#sfCell', d).textContent = ok ? `${sheet.naturalWidth / cols} × ${sheet.naturalHeight / rows} px` : `不能被 ${cols} 列整除`;
+        $$('[data-fn]', d).forEach(b => b.classList.toggle('on', Number(b.dataset.fn) === st.frames));
+        if (ok) stop = mountLiveSheetPreview($('#sfPrev', d), sheet, big, index, st);
+        else $('#sfPrev', d).innerHTML = '<div class="dim">当前宽度不能被该帧数整除</div>';
+      };
+      $('#sfFrames', d).oninput = e => {
+        const v = Math.max(2, Math.min(64, Math.floor(Number(e.target.value) || 3)));
+        st.frames = v;
+        if (v === 3) { st.idle = 1; st.loop = 'pingpong'; $('#sfLoop', d).value = 'pingpong'; }
+        else { if (st.idle >= v) st.idle = 0; st.loop = 'cycle'; $('#sfLoop', d).value = 'cycle'; }
+        repaint();
+      };
+      $$('[data-fn]', d).forEach(b => b.onclick = () => { $('#sfFrames', d).value = b.dataset.fn; $('#sfFrames', d).oninput({ target: $('#sfFrames', d) }); });
+      $('#sfIdle', d).onchange = e => { st.idle = Number(e.target.value); repaint(); };
+      $('#sfLoop', d).onchange = e => { st.loop = e.target.value; repaint(); };
+      $('#sfSpeed', d).oninput = e => { st.speed = Number(e.target.value); $('#sfSpeedV', d).textContent = st.speed + '×'; repaint(); };
+      $('[data-reset]', d).onclick = async () => {
+        $('#sfErr', d).innerHTML = '';
+        try {
+          const out = await api('sprite/frames', { name, reset: true });
+          if (S.project) S.project.spriteFrames = out.frames || {};
+          stop(); toast('已恢复默认 3 帧设置'); done(true);
+        } catch (err) { $('#sfErr', d).innerHTML = `<div class="err">${esc(err.message)}</div>`; }
+      };
+      $$('[data-x]', d).forEach(b => b.onclick = () => { stop(); done(false); });
+      $('[data-ok]', d).onclick = async () => {
+        $('#sfErr', d).innerHTML = '';
+        try {
+          const out = await api('sprite/frames', { name, frames: st.frames, idle: st.idle, loop: st.loop, speed: st.speed });
+          if (S.project) S.project.spriteFrames = out.frames || {};
+          stop(); toast(`已保存 ${st.frames} 帧动画设置`); done(true);
+        } catch (err) { $('#sfErr', d).innerHTML = `<div class="err">${esc(err.message)}</div>`; }
+      };
+      repaint();
+    }).then(v => !!v);
+}
+
 async function uploadDialog(sub, target) {
   // target：{ name, index, big } = 替换已有的这一个；null = 新文件
   let im = null, layout = null;
+  let frameCfg = { frames: 3, idle: 1, loop: 'pingpong', speed: 1 };
   const isFace = sub === 'faces';
   const r = await openDialog(`<header><h3>${target ? `替换 ${esc(target.name)}${target.big ? '' : ' 的第 ' + (target.index + 1) + ' 个'}` : isFace ? '上传头像' : '上传小人'}</h3></header>
     <div class="dbody">
       ${isFace ? '' : '<div id="upGuide">正在读取本工程的推荐尺寸…</div>'}
       <label class="drop" id="drop"><input type="file" accept="image/png" id="upf" hidden><span>把 PNG 拖到这里，或者点这里选文件</span></label>
-      <div class="fnote">${isFace ? '头像图：4 列 × 2 行，每格一个头像（RPG Maker 标准是 576×288）；也可以只传一张头像，会放进你选的那一格。' : '行走图：<b>单人图</b> 3 列（姿势）× 4 行（朝向：下、左、右、上），文件名会自动加 $；<b>8 人图</b> 12 列 × 8 行。背景要透明。'}</div>
+      <div class="fnote">${isFace ? '头像图：4 列 × 2 行，每格一个头像（RPG Maker 标准是 576×288）；也可以只传一张头像，会放进你选的那一格。' : '行走图：<b>单人图</b> 支持标准 3 列 × 4 行，也支持任意多帧（如 4 / 6 / 8 / 12 列 × 4 行，文件名会自动加 $）；<b>8 人图</b> 12 列 × 8 行。背景要透明。'}</div>
+      <div id="upAnim" class="adjprev" style="display:none"></div>
       <div id="upPrev" class="upprev"></div>
       <div class="fgrid" id="upForm" style="display:none">
         ${!isFace ? '<label>看起来是</label><select id="upLayout"></select>' : ''}
+        ${!isFace ? '<label for="upFrames">每行帧数</label><div class="sf-frames-row"><input id="upFrames" type="number" min="2" max="64" value="3" style="width:82px"><select id="upLoop" style="flex:1"><option value="pingpong">往返（默认 3 帧）</option><option value="cycle">顺播循环（推荐多帧）</option></select></div>' : ''}
         ${target ? '' : `<label for="upName">文件名</label><input id="upName" maxlength="60" placeholder="例：Saya_school">`}
         ${!target && !isFace ? '<label>物件</label><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="upObj"> 门、宝箱这类物件（文件名加 !，游戏里不往上抬 6 像素）</label>' : ''}
       </div>
@@ -148,28 +323,60 @@ async function uploadDialog(sub, target) {
     </div>
     <footer><span class="sp"></span><button data-x>取消</button><button class="primary" data-ok disabled>${target ? '替换并保存' : '上传'}</button></footer>`,
     (d, done) => {
+      let stopAnim = () => {};
       const guide = $('#upGuide', d);
       if (guide) api('sprite-guide').then(info => { if (guide.isConnected) showSpriteGuide(guide, info); })
         .catch(() => { if (guide.isConnected) guide.textContent = '暂时无法读取本工程的推荐尺寸'; });
       const fail = m => { $('#upErr', d).innerHTML = m ? `<div class="err">${esc(m)}</div>` : ''; };
       const preview = () => {
+        stopAnim();
         const box = $('#upPrev', d);
+        const anim = $('#upAnim', d);
         box.innerHTML = '';
+        if (anim) { anim.innerHTML = ''; anim.style.display = 'none'; }
         if (!im) return;
+        if (!isFace && layout && anim) {
+          const cols = layout.kind === 'single' ? frameCfg.frames : frameCfg.frames * 4;
+          const rows = layout.kind === 'single' ? 4 : 8;
+          if (im.naturalWidth % cols === 0 && im.naturalHeight % rows === 0) {
+            anim.style.display = '';
+            stopAnim = mountLiveSheetPreview(anim, im, layout.kind === 'single', 0, frameCfg);
+          }
+        }
         const big = document.createElement('img'); big.src = im.src; big.className = 'upimg'; box.appendChild(big);
         const meta = document.createElement('div'); meta.className = 'dim'; meta.style.fontSize = '12.5px';
-        meta.textContent = `${im.naturalWidth} × ${im.naturalHeight}` + (layout ? `，每帧 ${layout.fw} × ${layout.fh}` : '');
+        const fw = layout ? (im.naturalWidth / (layout.kind === 'single' ? frameCfg.frames : frameCfg.frames * 4)) : 0;
+        const fh = layout ? (im.naturalHeight / (layout.kind === 'single' ? 4 : 8)) : 0;
+        meta.textContent = `${im.naturalWidth} × ${im.naturalHeight}` + (layout ? `，${frameCfg.frames} 帧，每帧 ${Math.round(fw * 10) / 10} × ${Math.round(fh * 10) / 10}` : '');
         box.appendChild(meta);
+      };
+      const syncFrameInputs = () => {
+        if (isFace || !layout) return;
+        frameCfg.frames = layout.frames;
+        frameCfg.idle = layout.frames === 3 ? 1 : 0;
+        frameCfg.loop = layout.frames === 3 ? 'pingpong' : 'cycle';
+        $('#upFrames', d).value = frameCfg.frames;
+        $('#upLoop', d).value = frameCfg.loop;
       };
       const pick = async file => {
         fail('');
         try { im = await loadFileImage(file); } catch (e) { fail(e.message); return; }
         if (!isFace) {
           const opts = guessLayout(im);
-          if (!opts.length) { fail(`尺寸 ${im.naturalWidth}×${im.naturalHeight} 切不成行走图：单人图要能被 3（宽）和 4（高）整除，8 人图要能被 12 和 8 整除`); im = null; preview(); return; }
-          $('#upLayout', d).innerHTML = opts.map((o, i) => `<option value="${i}">${o.kind === 'single' ? '单人图' : '8 人图'}（每帧 ${o.fw}×${o.fh}）</option>`).join('');
+          if (!opts.length) { fail(`尺寸 ${im.naturalWidth}×${im.naturalHeight} 切不成行走图：单人图高需能被 4 整除，8 人图高需能被 8 整除，宽需能被帧数整除`); im = null; preview(); return; }
+          $('#upLayout', d).innerHTML = opts.map((o, i) => `<option value="${i}">${o.kind === 'single' ? `单人图（${o.frames} 帧` : `8 人图（每人 ${o.frames} 帧`} · 每帧 ${o.fw}×${o.fh}）</option>`).join('');
           layout = opts[0];
-          $('#upLayout', d).onchange = e => { layout = opts[Number(e.target.value)]; preview(); };
+          syncFrameInputs();
+          $('#upLayout', d).onchange = e => { layout = opts[Number(e.target.value)]; syncFrameInputs(); preview(); };
+          $('#upFrames', d).oninput = e => {
+            const n = Math.max(2, Math.min(64, Math.floor(Number(e.target.value) || 3)));
+            frameCfg.frames = n;
+            frameCfg.idle = n === 3 ? 1 : 0;
+            frameCfg.loop = n === 3 ? 'pingpong' : 'cycle';
+            $('#upLoop', d).value = frameCfg.loop;
+            preview();
+          };
+          $('#upLoop', d).onchange = e => { frameCfg.loop = e.target.value; preview(); };
         }
         if ($('#upName', d) && !$('#upName', d).value) $('#upName', d).value = file.name.replace(/\.png$/i, '').replace(/^[!$]+/, '').replace(/[^\w一-鿿 .()\-]/g, '_').slice(0, 50);
         $('#upForm', d).style.display = '';
@@ -181,14 +388,15 @@ async function uploadDialog(sub, target) {
       drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
       drop.ondragleave = () => drop.classList.remove('over');
       drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); if (e.dataTransfer.files[0]) pick(e.dataTransfer.files[0]); };
-      $('[data-x]', d).onclick = () => done(null);
+      $('[data-x]', d).onclick = () => { stopAnim(); done(null); };
       $('[data-ok]', d).onclick = async () => {
         fail('');
         try {
-          let name, data, overwrite = false;
+          let name, data, overwrite = false, extra = {};
           if (target) {
             name = target.name; overwrite = true;
-            data = await composeReplace(sub, target, im, layout);
+            data = await composeReplace(sub, target, im, { ...layout, frames: frameCfg.frames });
+            if (!isFace && target.big) extra = { frames: frameCfg.frames, idle: frameCfg.idle, loop: frameCfg.loop, speed: frameCfg.speed };
           } else {
             const base = $('#upName', d).value.trim();
             if (!base) throw new Error('起个文件名');
@@ -196,8 +404,11 @@ async function uploadDialog(sub, target) {
             name = (obj ? '!' : '') + (!isFace && layout.kind === 'single' ? '$' : '') + base;
             const cv = document.createElement('canvas'); cv.width = im.naturalWidth; cv.height = im.naturalHeight; cv.getContext('2d').drawImage(im, 0, 0);
             data = canvasPng(cv);
+            if (!isFace && frameCfg.frames !== 3) extra = { frames: frameCfg.frames, idle: frameCfg.idle, loop: frameCfg.loop, speed: frameCfg.speed };
           }
-          const x = await api('image/save', { sub, name, data, overwrite });
+          const x = await api('image/save', { sub, name, data, overwrite, ...extra });
+          if (x.spriteFrames && S.project) S.project.spriteFrames = x.spriteFrames;
+          stopAnim();
           done(x);
         } catch (e) { fail(e.message); }
       };
@@ -222,19 +433,231 @@ async function composeReplace(sub, target, im, layout) {
     return canvasPng(cv);
   }
   if (target.big) {
-    if (layout.kind !== 'single') throw new Error('原图是单人图，请上传单人图（3 列 × 4 行）');
-    c.clearRect(0, 0, cv.width, cv.height); c.drawImage(im, 0, 0, cv.width, cv.height);
+    if (layout.kind !== 'single') throw new Error('原图是单人图，请上传单人图（N 列 × 4 行）');
+    cv.width = im.naturalWidth; cv.height = im.naturalHeight;
+    const nc = cv.getContext('2d'); nc.imageSmoothingEnabled = false;
+    nc.drawImage(im, 0, 0);
     return canvasPng(cv);
   }
-  const pw = old.naturalWidth / 12, ph = old.naturalHeight / 8;
-  const bx = (target.index % 4) * 3 * pw, by = Math.floor(target.index / 4) * 4 * ph;
+  const spec = spriteFrameSpec(target.name);
+  const oldFrames = spec.frames;
+  const pw = old.naturalWidth / (oldFrames * 4), ph = old.naturalHeight / 8;
+  const bx = (target.index % 4) * oldFrames * pw, by = Math.floor(target.index / 4) * 4 * ph;
   if (layout.kind === 'sheet') {
-    // 传的是 8 人图：取它同一格的那个人
-    const sw = im.naturalWidth / 12, sh = im.naturalHeight / 8;
-    c.clearRect(bx, by, pw * 3, ph * 4);
-    c.drawImage(im, (target.index % 4) * 3 * sw, Math.floor(target.index / 4) * 4 * sh, sw * 3, sh * 4, bx, by, pw * 3, ph * 4);
-  } else { c.clearRect(bx, by, pw * 3, ph * 4); c.drawImage(im, bx, by, pw * 3, ph * 4); }
+    const inFrames = layout.frames || oldFrames;
+    const sw = im.naturalWidth / (inFrames * 4), sh = im.naturalHeight / 8;
+    c.clearRect(bx, by, pw * oldFrames, ph * 4);
+    c.drawImage(im, (target.index % 4) * inFrames * sw, Math.floor(target.index / 4) * 4 * sh, sw * inFrames, sh * 4, bx, by, pw * oldFrames, ph * 4);
+  } else { c.clearRect(bx, by, pw * oldFrames, ph * 4); c.drawImage(im, bx, by, pw * oldFrames, ph * 4); }
   return canvasPng(cv);
+}
+
+// ---------- 多帧小人拼图：把不限张数的单帧 PNG 拼成 N 列 × 4 行行走图 ----------
+function composeMultiFrameSheet(rowsMap, targetHeight) {
+  const keys = ['front', 'left', 'right', 'back'];
+  const nonEmpty = keys.filter(k => rowsMap[k] && rowsMap[k].length);
+  if (!nonEmpty.length) throw new Error('请至少为一个朝向添加 2 张以上的 PNG 帧图');
+  const frameCount = Math.max(2, ...nonEmpty.map(k => rowsMap[k].length));
+  if (frameCount > 64) throw new Error('单朝向最多支持 64 帧');
+  // 缺朝向自动补齐：左右互镜像，其余从已有朝向兜底
+  const mirrorImage = im => {
+    const cv = document.createElement('canvas');
+    cv.width = im.naturalWidth || im.width; cv.height = im.naturalHeight || im.height;
+    const g = cv.getContext('2d'); g.translate(cv.width, 0); g.scale(-1, 1); g.drawImage(im, 0, 0);
+    return cv;
+  };
+  const resolved = {
+    front: rowsMap.front?.length ? rowsMap.front : null,
+    left: rowsMap.left?.length ? rowsMap.left : null,
+    right: rowsMap.right?.length ? rowsMap.right : null,
+    back: rowsMap.back?.length ? rowsMap.back : null,
+  };
+  if (!resolved.right && resolved.left) resolved.right = resolved.left.map(x => ({ ...x, image: mirrorImage(x.image) }));
+  if (!resolved.left && resolved.right) resolved.left = resolved.right.map(x => ({ ...x, image: mirrorImage(x.image) }));
+  const fallback = resolved.front || resolved.left || resolved.right || resolved.back;
+  for (const k of keys) if (!resolved[k]) resolved[k] = fallback;
+
+  // 统计每帧裁切或原始宽高，按目标高度等比缩放到统一单帧画布（脚底居中对齐）
+  const firstIm = fallback[0].image;
+  const fh = Math.max(24, Math.min(256, Math.round(Number(targetHeight) || firstIm.naturalHeight || firstIm.height || 64)));
+  let fw = fh;
+  for (const k of keys) for (const item of resolved[k]) {
+    const iw = item.image.naturalWidth || item.image.width, ih = item.image.naturalHeight || item.image.height;
+    if (iw > 0 && ih > 0) fw = Math.max(fw, Math.ceil(fh * iw / ih));
+  }
+  fw = Math.min(256, fw + (fw % 2));
+  const out = document.createElement('canvas');
+  out.width = fw * frameCount;
+  out.height = fh * 4;
+  const ctx = out.getContext('2d');
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+
+  keys.forEach((k, row) => {
+    const list = resolved[k];
+    for (let col = 0; col < frameCount; col++) {
+      const im = list[col % list.length].image;
+      const iw = im.naturalWidth || im.width, ih = im.naturalHeight || im.height;
+      const scale = Math.min(fw / iw, fh / ih);
+      const dw = Math.max(1, Math.round(iw * scale)), dh = Math.max(1, Math.round(ih * scale));
+      const dx = col * fw + Math.floor((fw - dw) / 2);
+      const dy = row * fh + (fh - dh);
+      ctx.drawImage(im, 0, 0, iw, ih, dx, dy, dw, dh);
+    }
+  });
+  return { canvas: out, frames: frameCount, fw, fh };
+}
+
+async function multiFrameDialog() {
+  const dirs = [['front', '正面（朝下）'], ['left', '左侧（朝左）'], ['right', '右侧（朝右）'], ['back', '背面（朝上）']];
+  const rowsMap = { front: [], left: [], right: [], back: [] };
+  let built = null;
+  let st = { idle: 0, loop: 'cycle', speed: 1, height: 64 };
+  const r = await openDialog(`<header><h3>多帧小人拼图（不限帧数）</h3><button type="button" class="quiet small" data-x>取消</button></header>
+    <div class="dbody">
+      <div class="fnote" style="margin-bottom:10px">给各个朝向分别拖入或选择<b>任意张数（2～64 张）</b>的透明 PNG 序列帧，自动按文件名顺序拼成 N 列 × 4 行流畅行走图。只传左侧会自动镜像出右侧，空朝向会自动补齐。</div>
+      <div class="mf-dirs" id="mfDirs">
+        ${dirs.map(([k, label]) => `<div class="mf-dir card" data-dir="${k}">
+          <div class="mf-dir-head">
+            <b>${label}</b>
+            <span class="dim mf-cnt">0 帧</span>
+            <span class="sp"></span>
+            <input type="file" accept="image/png" multiple hidden data-dir-input="${k}">
+            <button type="button" class="small" data-dir-pick="${k}">＋ 选多张 PNG</button>
+            <button type="button" class="small quiet" data-dir-clear="${k}">清空</button>
+          </div>
+          <div class="mf-thumbs" data-dir-thumbs="${k}"><span class="faint">把该朝向的多张 PNG 拖到这里，或点右上角选择</span></div>
+        </div>`).join('')}
+      </div>
+      <div id="mfPreviewWrap" hidden style="margin-top:12px">
+        <div class="adjprev" id="mfAnim"></div>
+        <div class="dim" id="mfSummary" style="font-size:12.5px;text-align:center;margin-bottom:8px"></div>
+        <div class="fgrid">
+          <label for="mfName">文件名</label>
+          <input id="mfName" maxlength="50" placeholder="例：主角_8帧走路（会自动加 $）">
+          <label for="mfHeight">单帧高度</label>
+          <select id="mfHeight"><option value="48">48 px</option><option value="64" selected>64 px</option><option value="72">72 px</option><option value="96">96 px</option><option value="128">128 px</option></select>
+          <label for="mfIdle">站立帧</label>
+          <select id="mfIdle"></select>
+          <label for="mfLoop">循环方式</label>
+          <select id="mfLoop"><option value="cycle" selected>顺播循环（1 → 2 → … → N）</option><option value="pingpong">往返摆动</option></select>
+          <label for="mfSpeed">步频倍率</label>
+          <span style="display:flex;gap:8px;align-items:center"><input id="mfSpeed" type="range" min="0.25" max="3" step="0.05" value="1" style="flex:1"><span class="num" id="mfSpeedV">1×</span></span>
+        </div>
+      </div>
+      <div id="mfErr"></div>
+    </div>
+    <footer><span class="sp"></span><button type="button" data-x>取消</button><button type="button" class="primary" data-ok disabled>保存多帧小人</button></footer>`,
+    (d, done) => {
+      d.classList.add('dlg-wide');
+      let stopAnim = () => {};
+      const fail = m => { $('#mfErr', d).innerHTML = m ? `<div class="err">${esc(m)}</div>` : ''; };
+      const rebuild = () => {
+        stopAnim();
+        built = null;
+        const total = Object.values(rowsMap).reduce((s, a) => s + a.length, 0);
+        const wrap = $('#mfPreviewWrap', d);
+        const saveBtn = $('[data-ok]', d);
+        if (!total) { wrap.hidden = true; saveBtn.disabled = true; return; }
+        try {
+          built = composeMultiFrameSheet(rowsMap, st.height);
+          wrap.hidden = false;
+          saveBtn.disabled = false;
+          if (st.idle >= built.frames) st.idle = 0;
+          $('#mfIdle', d).innerHTML = Array.from({ length: built.frames }, (_, i) => `<option value="${i}" ${i === st.idle ? 'selected' : ''}>第 ${i + 1} 帧</option>`).join('');
+          $('#mfSummary', d).textContent = `已合成 ${built.frames} 帧 × 4 朝向 · 整图 ${built.canvas.width} × ${built.canvas.height} px（每帧 ${built.fw} × ${built.fh} px）`;
+          const previewImg = new Image();
+          previewImg.onload = () => {
+            if (!d.open) return;
+            stopAnim();
+            stopAnim = mountLiveSheetPreview($('#mfAnim', d), previewImg, true, 0, { frames: built.frames, idle: st.idle, loop: st.loop, speed: st.speed });
+          };
+          previewImg.src = built.canvas.toDataURL('image/png');
+          fail('');
+        } catch (err) {
+          wrap.hidden = true; saveBtn.disabled = true; fail(err.message);
+        }
+      };
+      const drawDir = k => {
+        const box = $(`[data-dir="${k}"]`, d);
+        const list = rowsMap[k];
+        $('.mf-cnt', box).textContent = `${list.length} 帧`;
+        const thumbs = $(`[data-dir-thumbs="${k}"]`, box);
+        if (!list.length) {
+          thumbs.innerHTML = '<span class="faint">把该朝向的多张 PNG 拖到这里，或点右上角选择</span>';
+          return;
+        }
+        thumbs.innerHTML = list.map((it, idx) => `<div class="mf-thumb" title="${esc(it.name)}">
+          <img src="${it.image.src}" alt="${esc(it.name)}">
+          <span class="mf-idx">${idx + 1}</span>
+          <button type="button" class="mf-rm" data-rm="${k}:${idx}" aria-label="移除">×</button>
+        </div>`).join('');
+      };
+      const addFiles = async (k, files) => {
+        fail('');
+        const sorted = [...files].sort((a, b) => a.name.localeCompare(b.name, 'zh-CN', { numeric: true }));
+        for (const f of sorted) {
+          if (rowsMap[k].length >= 64) break;
+          try {
+            const im = await loadFileImage(f);
+            rowsMap[k].push({ name: f.name, image: im });
+          } catch (err) { fail(`${f.name}：${err.message}`); }
+        }
+        if (!$('#mfName', d).value && sorted[0]) {
+          $('#mfName', d).value = sorted[0].name.replace(/\.png$/i, '').replace(/[_ -]?\d+$/, '').replace(/^[!$]+/, '').replace(/[^\w\u4e00-\u9fff .()\-]/g, '_').slice(0, 40);
+        }
+        drawDir(k);
+        rebuild();
+      };
+      for (const [k] of dirs) {
+        const card = $(`[data-dir="${k}"]`, d);
+        const inp = $(`[data-dir-input="${k}"]`, d);
+        $(`[data-dir-pick="${k}"]`, d).onclick = () => inp.click();
+        inp.onchange = () => { if (inp.files.length) addFiles(k, inp.files); inp.value = ''; };
+        $(`[data-dir-clear="${k}"]`, d).onclick = () => { rowsMap[k] = []; drawDir(k); rebuild(); };
+        card.ondragover = e => { e.preventDefault(); card.classList.add('over'); };
+        card.ondragleave = () => card.classList.remove('over');
+        card.ondrop = e => { e.preventDefault(); card.classList.remove('over'); if (e.dataTransfer.files.length) addFiles(k, e.dataTransfer.files); };
+      }
+      $('#mfDirs', d).onclick = e => {
+        const rm = e.target.closest('[data-rm]');
+        if (!rm) return;
+        const [k, idx] = rm.dataset.rm.split(':');
+        rowsMap[k].splice(Number(idx), 1);
+        drawDir(k);
+        rebuild();
+      };
+      $('#mfHeight', d).onchange = e => { st.height = Number(e.target.value); rebuild(); };
+      $('#mfIdle', d).onchange = e => { st.idle = Number(e.target.value); rebuild(); };
+      $('#mfLoop', d).onchange = e => { st.loop = e.target.value; rebuild(); };
+      $('#mfSpeed', d).oninput = e => { st.speed = Number(e.target.value); $('#mfSpeedV', d).textContent = st.speed + '×'; rebuild(); };
+      $$('[data-x]', d).forEach(b => b.onclick = () => { stopAnim(); done(null); });
+      $('[data-ok]', d).onclick = async () => {
+        if (!built) return;
+        const base = $('#mfName', d).value.trim().replace(/^[!$]+/, '').trim();
+        if (!base) { fail('请给这个多帧小人起个文件名'); $('#mfName', d).focus(); return; }
+        fail('');
+        try {
+          const x = await api('image/save', {
+            sub: 'characters',
+            name: '$' + base,
+            data: canvasPng(built.canvas),
+            overwrite: false,
+            frames: built.frames,
+            idle: st.idle,
+            loop: st.loop,
+            speed: st.speed,
+          });
+          if (x.spriteFrames && S.project) S.project.spriteFrames = x.spriteFrames;
+          stopAnim();
+          done(x);
+        } catch (err) { fail(err.message); }
+      };
+    });
+  if (!r) return;
+  forgetImage('characters', r.name);
+  toast(`已保存多帧小人：${r.name}（可在人物页关联并用 #换装 切换）`);
+  if (route().name === 'sprites') render();
 }
 
 // ---------- 调整一个小人：偏移、缩放、左右翻转 ----------
@@ -242,15 +665,17 @@ async function adjustDialog(name, index) {
   const sheet = await loadSheet(name);
   if (!sheet) { toast('原图读不出来', true); return; }
   const big = isBigSheet(name);
-  const pw = sheet.naturalWidth / (big ? 3 : 12), ph = sheet.naturalHeight / (big ? 4 : 8);
-  const bx = big ? 0 : (index % 4) * 3 * pw, by = big ? 0 : Math.floor(index / 4) * 4 * ph;
+  const spec = spriteFrameSpec(name);
+  const nFrames = spec.frames;
+  const pw = sheet.naturalWidth / (big ? nFrames : nFrames * 4), ph = sheet.naturalHeight / (big ? 4 : 8);
+  const bx = big ? 0 : (index % 4) * nFrames * pw, by = big ? 0 : Math.floor(index / 4) * 4 * ph;
   let st = { dx: 0, dy: 0, scale: 100, flip: false };
-  // 生成调整后的这一个人（3×4 帧）
+  // 生成调整后的这一个人（N×4 帧）
   const build = () => {
-    const out = document.createElement('canvas'); out.width = pw * 3; out.height = ph * 4;
+    const out = document.createElement('canvas'); out.width = pw * nFrames; out.height = ph * 4;
     const c = out.getContext('2d'); c.imageSmoothingEnabled = false;
     const k = st.scale / 100;
-    for (let row = 0; row < 4; row++) for (let col = 0; col < 3; col++) {
+    for (let row = 0; row < 4; row++) for (let col = 0; col < nFrames; col++) {
       // 左右翻转：每帧镜像，并且「向左」「向右」两行对调
       const srcRow = st.flip ? [0, 2, 1, 3][row] : row;
       const sx = bx + col * pw, sy = by + srcRow * ph;
@@ -291,10 +716,10 @@ async function adjustDialog(name, index) {
         tick();
       };
       const tick = () => {
-        const pat = [0, 1, 2, 1][step % 4];
+        const pat = spritePatternAt(spec, step);
         $$('canvas', prev).forEach(cv => { const c = cv.getContext('2d'); c.clearRect(0, 0, pw, ph); c.drawImage(frameCv, pat * pw, Number(cv.dataset.row) * ph, pw, ph, 0, 0, pw, ph); });
       };
-      if (!reduceMotion) timer = setInterval(() => { step++; if (!d.open) { clearInterval(timer); return; } tick(); }, 190);
+      if (!reduceMotion) timer = setInterval(() => { step++; if (!d.open) { clearInterval(timer); return; } tick(); }, Math.max(45, Math.round(190 * (3 / nFrames) / (spec.speed || 1))));
       const bind = (id, key, fmt) => { $('#' + id, d).oninput = e => { st[key] = Number(e.target.value); $('#' + id + 'v', d).textContent = fmt(st[key]); repaint(); }; };
       bind('aj_dy', 'dy', v => v); bind('aj_dx', 'dx', v => v); bind('aj_s', 'scale', v => v + '%');
       $('#aj_f', d).onchange = e => { st.flip = e.target.checked; repaint(); };
@@ -310,10 +735,12 @@ async function adjustDialog(name, index) {
             data = canvasPng(frameCv);
           } else {
             const cv = document.createElement('canvas'); cv.width = sheet.naturalWidth; cv.height = sheet.naturalHeight;
-            const c = cv.getContext('2d'); c.drawImage(sheet, 0, 0); c.clearRect(bx, by, pw * 3, ph * 4); c.drawImage(frameCv, bx, by);
+            const c = cv.getContext('2d'); c.drawImage(sheet, 0, 0); c.clearRect(bx, by, pw * nFrames, ph * 4); c.drawImage(frameCv, bx, by);
             data = canvasPng(cv);
           }
-          const x = await api('image/save', { sub: 'characters', name: nm, data, overwrite: !asNew });
+          const extra = spec.custom ? { frames: spec.frames, idle: spec.idle, loop: spec.loop, speed: spec.speed } : {};
+          const x = await api('image/save', { sub: 'characters', name: nm, data, overwrite: !asNew, ...extra });
+          if (x.spriteFrames && S.project) S.project.spriteFrames = x.spriteFrames;
           clearInterval(timer); done(x);
         } catch (e) { $('#ajErr', d).innerHTML = `<div class="err">${esc(e.message)}</div>`; }
       };

@@ -35,6 +35,7 @@ async function viewEvent(main, mapId, evId, pageIndex) {
       <button type="button" class="linkbtn" id="condToggle" aria-expanded="false">细节</button>
       <button class="small" id="editCond">改条件</button>
       <button class="small" id="editMark" title="这一页生效时，事件头顶一直显示这个标记（游戏里也看得到）">标识${pg.mark ? '：' + esc(pg.mark) : ''}</button>
+      <button class="small cur-btn ${pg.cursor ? 'has-cur' : ''}" id="editCursor" title="鼠标移到这个事件上时显示的鼠标形状">${pg.cursor ? cursorThumbHtml(pg.cursor, ev.cursorOptions, 18) : ''}<span>鼠标${pg.cursor ? '：' + esc(cursorLabel(pg.cursor, ev.cursorOptions)) : ''}</span></button>
       <div class="wmore" id="condMore" hidden>
         ${conds.length > 1 ? `<div class="wrow"><span class="wk">条件</span><div class="v">${conds.map(t => `<span class="cchip">${linkify(t)}</span>`).join('<span class="faint">并且</span>')}</div></div>` : ''}
         <div class="wrow"><span class="wk">优先级</span><span>${esc(pg.priorityText)}</span></div>
@@ -80,6 +81,23 @@ async function viewEvent(main, mapId, evId, pageIndex) {
       await api('mark/set', { at: { type: 'map', map: mapId, ev: evId, page: pageIndex }, mark: v, all: r.all });
       toast(v ? '标识：' + v + (r.all ? '（所有页）' : '') : '已去掉标识');
       await refreshMaps();
+      render();
+    } catch (e) { toast(e.message, true); }
+  };
+  $('#editCursor').onclick = async () => {
+    try {
+      const options = await fetchCursorOptions();
+      const r = await cursorPickerDialog({
+        title: `事件「${ev.name || ev.id}」悬停鼠标形状`,
+        current: pg.cursor || '',
+        options,
+        allowEmpty: true,
+        emptyLabel: '跟随素材或自动识别',
+        showApplyAll: ev.pages.length > 1,
+      });
+      if (!r) return;
+      await api('cursor/set', { at: { type: 'map', map: mapId, ev: evId, page: pageIndex }, cursor: r.cursor, all: r.all });
+      toast(r.cursor ? '鼠标形状：' + cursorLabel(r.cursor, options) + (r.all ? '（所有页）' : '') : '已恢复自动鼠标形状');
       render();
     } catch (e) { toast(e.message, true); }
   };
@@ -333,7 +351,7 @@ function paint(text) {
     else if (/^[#＃]\s*原样/.test(s)) body = `<span class="t-keep">${esc(s)}</span>`;
     else if (/^[#＃]\s*插件/.test(s)) body = `<span class="t-plugin">${esc(s)}</span>`;
     else if (/^[#＃]\s*(图|CG|cg|显示图片|清图|清除图片|关闭图片|关图|立绘|退场)/.test(s)) body = `<span class="t-pic">${esc(s)}</span>`;
-    else if (/^[#＃]\s*(飘字|动作)/.test(s)) body = `<span class="t-act">${esc(s)}</span>`;
+    else if (/^[#＃]\s*(飘字|动作|移动|换装|小人|行走图)/.test(s)) body = `<span class="t-act">${esc(s)}</span>`;
     else if (/^[#＃]\s*选项|^[#＃]\d/.test(s)) body = `<span class="t-choice">${esc(s)}</span>`;
     else if (/^[#＃]|^[@＠]\s*音效(?:\s|$)/.test(s)) body = `<span class="t-mark">${esc(s)}</span>`;
     else if (/^[＋+]/.test(s)) body = `<span class="t-cont">${esc(s.slice(0, 1))}</span>${codes(s.slice(1))}`;
@@ -355,11 +373,13 @@ function scriptInsertBar() {
       <button type="button" class="small" data-ins="item">物品</button>
       <button type="button" class="small" data-ins="settlement" title="执行一组物品、变量和开关指令">结算</button>`)}
     ${writingToolGroup('演出', `<button type="button" class="small" data-ins="pic">图片</button>
+      <button type="button" class="small" data-ins="bust" title="显示人物立绘或退场（#立绘 人物 名称 左/中/右）">立绘</button>
       <button type="button" class="small" data-ins="weather" title="在剧情执行到这里时切换天气">天气</button>
       <button type="button" class="small" data-ins="light">光源与图层</button>
       <button type="button" class="small" data-ins="wait" title="停几秒">等待</button>
       <button type="button" class="small" data-ins="float" title="字从人物头上飘起来">飘字</button>
       <button type="button" class="small" data-ins="act" title="人物走几步、转身、冒气泡（移动路线）">移动</button>
+      <button type="button" class="small" data-ins="outfit" title="切换人物关联的小人造型（#换装 人物 造型名）">换装</button>
       <button type="button" class="small" data-ins="balloon" title="人物头上冒气泡：！ ？ ♪ ♥ 怒 汗 乱 … 灯 Zzz">气泡</button>`)}
   </div>`;
 }
@@ -397,12 +417,14 @@ function openScriptDialog(title, text, opts = {}) {
         item: async () => { const n = await pickDialog('插入物品', 'lookup?kind=item'); if (n) insert('#物品 ' + n + ' +1'); },
         settlement: async () => { const n = await settlementPicker(); if (n) insert('#结算 ' + n); },
         pic: async () => { const n = await pickPictureDialog('插入图片'); if (n) insert('#图 ' + n); },
+        bust: async () => { const l = await portraitInsertDialog(); if (l) insert(l); },
         weather: async () => { const line = await weatherDialog(); if (line) insert(line); },
         light: async () => { const line = await lightControlDialog(mapId); if (line) insert(line); },
         wait: async () => { const sec = await promptDialog('等待', '停几秒', '1'); if (sec && Number(sec) > 0) insert('#等待 ' + sec); },
         float: async () => { const who = await whoDialog('飘字：字从谁头上冒出来', ['画面']); if (who) insert('#飘字 ' + who + '：'); },
         act: async () => { const who = await whoDialog('移动路线：谁动'); if (who) insert('#移动 ' + who + ' '); },
-        balloon: async () => { const l = await balloonLine('本事件'); if (l) insert(l); },
+        outfit: async () => { const l = await outfitDialog(); if (l) insert(l); },
+        balloon: async () => { const l = await balloonLine(opts.defaultTarget || '本事件'); if (l) insert(l); },
       };
       $$('[data-ins]', d).forEach(b => b.onclick = () => Promise.resolve(go[b.dataset.ins]()).catch(e => toast(e.message, true)));
       $$('[data-x]', d).forEach(b => b.onclick = () => done(null));
@@ -438,11 +460,13 @@ function editBox(box, pg, at) {
             <button class="small" id="insSettlement" title="执行一组物品、变量和开关指令">结算</button>
             <button class="small" id="collectSettlement" type="button">选中多行收成结算组</button>`)}
           ${writingToolGroup('演出', `<button class="small" id="insPic">图片</button>
+            <button class="small" id="insBust" title="显示人物立绘或退场（#立绘 人物 名称 左/中/右）">立绘</button>
             <button class="small" id="insWeather" title="在剧情执行到这里时切换天气">天气</button>
             <button class="small" id="insLight">光源与图层</button>
             ${inScene ? '<button class="small" id="insAs" title="场景里主角的小人换成别人，场景播完自动换回">扮演</button>' : ''}
             <button class="small" id="insFloat" title="字从人物头上飘起来">飘字</button>
             <button class="small" id="insAct" title="人物走几步、转身、冒气泡（移动路线）">移动</button>
+            <button class="small" id="insOutfit" title="切换人物关联的小人造型（#换装 人物 造型名）">换装</button>
             <button class="small" id="insBalloon" title="人物头上冒气泡：！ ？ ♪ ♥ 怒 汗 乱 … 灯 Zzz">气泡</button>`)}
           <button class="small quiet" id="blkUndo" title="撤销（Ctrl+Z）">撤销</button>
         </div>
@@ -587,6 +611,7 @@ function editBox(box, pg, at) {
     } catch (e) { showMsg(`<div class="err">${esc(e.message)}</div>`); }
   };
   $('#insPic', box).onclick = async () => { const n = await pickPictureDialog('插入图片'); if (n) insert('#图 ' + n); };
+  $('#insBust', box).onclick = async () => { const l = await portraitInsertDialog(); if (l) insert(l); };
   $('#insWeather', box).onclick = async () => { const line = await weatherDialog(); if (line) insert(line); };
   $('#insLight', box).onclick = async () => {
     try { const line = await lightControlDialog(at.type === 'map' ? at.map : 0); if (line) insert(line); }
@@ -625,6 +650,7 @@ function editBox(box, pg, at) {
   if (inScene) $('#insAs', box).onclick = async () => { const l = await asDialog(); if (l) insert(l); };
   $('#insFloat', box).onclick = async () => { const who = await whoDialog('飘字：字从谁头上冒出来', ['画面']); if (who) insert('#飘字 ' + who + '：'); };
   $('#insAct', box).onclick = async () => { const who = await whoDialog('移动路线：谁动'); if (who) insert('#移动 ' + who + ' '); };
+  $('#insOutfit', box).onclick = async () => { const l = await outfitDialog(); if (l) insert(l); };
   $('#insBalloon', box).onclick = async () => { const l = await balloonLine('本事件'); if (l) insert(l); };
   const flashEl = $('.ed-flash', wrap);
   let flashTimer = 0;

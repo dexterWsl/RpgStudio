@@ -377,7 +377,7 @@ function createMerger(ctx) {
   const OTHER_KIND = { 231: 'pic', 235: 'clear', 355: 'clear', 230: 'wait', 121: 'switch', 122: 'var', 126: 'item', 201: 'transfer',
     221: 'fade', 222: 'fade', 223: 'tint', 225: 'shake', 241: 'bgm', 242: 'bgm', 245: 'bgs', 246: 'bgs', 250: 'se', 213: 'balloon', 117: 'call', 211: 'transparent', 322: 'look', 214: 'erase', 123: 'selfsw', 354: 'title',
     204: 'camera', 224: 'flash', 236: 'weather' };
-  const STAGING = new Set(['fade', 'tint', 'shake', 'bgm', 'sceneBgm', 'bgs', 'se', 'balloon', 'caption', 'call', 'settlement', 'transparent', 'look', 'erase', 'selfsw', 'title', 'camera', 'flash', 'weather', 'mapLight', 'mapLightRange', 'mapTileLayer', 'float', 'speech', 'act', 'plugin', 'gameplay', 'layeredCue', 'popup', 'popupVar', 'popupName']);
+  const STAGING = new Set(['fade', 'tint', 'shake', 'bgm', 'sceneBgm', 'bgs', 'se', 'balloon', 'caption', 'call', 'settlement', 'transparent', 'look', 'outfit', 'erase', 'selfsw', 'title', 'camera', 'flash', 'weather', 'mapLight', 'mapLightRange', 'mapTileLayer', 'float', 'speech', 'act', 'plugin', 'gameplay', 'layeredCue', 'popup', 'popupVar', 'popupName']);
 
   // 一条非台词指令在编辑框里的那一行；确认「这一行再解析回去」能得到同样的核心内容，否则写成 #原样
   function otherLine(c) {

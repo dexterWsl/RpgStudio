@@ -5,7 +5,7 @@
 //   为什么放注释里：RPG Maker 编辑器改地图时不会丢注释，自定义字段会被它抹掉。
 //   标记可以是 ！ ？ ♪ ♥ 怒 汗 乱 … 灯 Zzz（画成气泡），也可以是 ev / 打倒 / 序章 这样的短文字（画成常驻小字）。
 const MARK = '<RpgStudioMark>';
-const MAX = 6;                       // 太长头顶放不下
+const MAX = 24;                      // 限制合理长度，防止误粘贴整段文字遮挡地图
 const isMark = c => !!c && c.code === 108 && String((c.parameters || [])[0] || '').startsWith(MARK);
 const get = list => {
   const c = (list || []).find(isMark);

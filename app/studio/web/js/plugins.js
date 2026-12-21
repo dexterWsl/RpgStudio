@@ -14,6 +14,7 @@ function pluginPage(tab, body) {
 async function viewPlugins(main, tab, id) {
   main.innerHTML = '<div class="loading">正在读取插件…</div>';
   if (tab === 'market' && id === portraitPluginId) return viewAnimatedPortrait(main);
+  if (tab === 'market' && id === 'RpgStudio_CustomMenu') return viewCustomMenu(main);
   if (tab === 'game' && id) return viewPluginDetails(main, id);
   const r = await api('plugins');
   if (route().name !== 'plugins' || route().a !== tab || route().b !== id) return;

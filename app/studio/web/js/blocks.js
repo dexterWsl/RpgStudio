@@ -20,7 +20,7 @@ const BLK_CAT = {
   变量: 'state', 开关: 'state', 物品: 'state', 独立开关: 'state', 结算: 'state',
   金币: 'state', 金钱: 'state', 武器: 'state', 防具: 'state', 队伍: 'state', 恢复: 'state', 经验: 'state', 技能: 'state', 任务: 'state', 输入数字: 'state', 商店: 'state',
   图: 'stage', CG: 'stage', cg: 'stage', 显示图片: 'stage', 清图: 'stage', 清除图片: 'stage', 关闭图片: 'stage', 关图: 'stage', 不要图: 'stage', 立绘: 'stage', 退场: 'stage', 字幕: 'stage',
-  飘字: 'move', 移动: 'move', 动作: 'move', 行走图: 'move', 透明: 'move', 气泡: 'move', 消失: 'move',
+  飘字: 'move', 移动: 'move', 动作: 'move', 行走图: 'move', 换装: 'move', 小人: 'move', 透明: 'move', 气泡: 'move', 消失: 'move',
   音乐: 'sound', 停音乐: 'sound', 环境音: 'sound', 停环境音: 'sound', 音效: 'sound',
   等待: 'screen', 淡出: 'screen', 淡入: 'screen', 色调: 'screen', 震动: 'screen', 闪光: 'screen', 天气: 'screen', 光源范围: 'screen', 光源: 'screen', 图层: 'screen', 镜头: 'screen', 回到标题: 'screen',
   插件: 'code', 原样: 'keep',
@@ -466,6 +466,8 @@ function mountBlocks(host, ed) {
       } catch (error) { toast(error.message, true); }
     }]);
     if (c.verb === '扮演') items.push(['换一个人…', async () => { const l = await asDialog(); if (l) replace(l); }]);
+    if (c.verb === '立绘') items.push(['换一张立绘…', async () => { const l = await portraitInsertDialog(c.rest.split(/\s+/)[0]); if (l) replace(l); }]);
+    if (c.verb === '换装' || c.verb === '小人') items.push(['换一个造型…', async () => { const l = await outfitDialog(c.rest.split(/\s+/)[0]); if (l) replace(l); }]);
     if (c.verb === '变量') items.push(['换一个变量…', async () => { const n = await pickDialog('换一个变量', 'lookup?kind=var'); if (!n) return; const op = /([=+\-*/%]\s*-?\d+)\s*$/.exec(c.rest); replace('#变量 ' + n + ' ' + (op ? op[1] : '= 0')); }]);
     if (c.verb === '开关') items.push(['换一个开关…', async () => { const n = await pickDialog('换一个开关', 'lookup?kind=switch'); if (n) replace('#开关 ' + n + (/关\s*$/.test(c.rest) ? ' 关' : ' 开')); }], [/关\s*$/.test(c.rest) ? '改成「开」' : '改成「关」', () => replace('#开关 ' + c.rest.replace(/\s*(开|关)\s*$/, '') + (/关\s*$/.test(c.rest) ? ' 开' : ' 关'))]);
     if (c.verb === '物品') items.push(['换一个物品…', async () => { const n = await pickDialog('换一个物品', 'lookup?kind=item'); if (!n) return; const k = /([+\-]\s*\d+)\s*$/.exec(c.rest); replace('#物品 ' + n + ' ' + (k ? k[1].replace(/\s+/g, '') : '+1')); }]);

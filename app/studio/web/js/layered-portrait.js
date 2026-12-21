@@ -20,7 +20,7 @@ async function viewLayeredPortrait(main, key) {
       <p class="dim">纵向缩放留空沿用原缩放。层级越大越靠前，留空按部位顺序放置。</p></details></details>`;
   const slotRows = Object.entries(engine.slots);
   main.innerHTML = `<div class="page wide"><div class="crumbs"><a href="#/people">人物</a><span>›</span><a href="#/people/${enc(key)}">${esc(actor.name)}</a><span>›</span><span>立绘</span></div>
-    <div class="titlebar"><h1>分层制作</h1></div><form class="card plugin-config"><fieldset class="edit-fields" ${canWrite ? '' : 'disabled'}>
+    <div class="titlebar"><h1>分层制作</h1><span class="dim">拆部位制作可眨眼、动嘴、摆臂的木偶立绘</span><span class="sp"></span><a class="tag" href="#/people/${enc(key)}">只想传单张图片当立绘？回人物页直传</a></div><form class="card plugin-config"><fieldset class="edit-fields" ${canWrite ? '' : 'disabled'}>
     <div class="layered-workspace"><section class="layered-stage">
       <canvas id="layeredCanvas" aria-label="分层立绘预览"></canvas>
       <div class="edit-section"><label>表情 <select id="layeredFace"></select></label><label>动作 <select id="layeredMotion">${Object.entries(engine.actions).map(([id, name]) => `<option value="${id}">${name}</option>`).join('')}</select></label>

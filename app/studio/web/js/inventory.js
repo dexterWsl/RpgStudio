@@ -6,7 +6,7 @@ const numberedChoices = (labels, start = 0) => labels.map((name, i) => ({ id: i 
 
 async function viewInventory(main, category) {
   const kind = Object.hasOwn(INVENTORY_NAMES, category) ? category : 'item';
-  const { rows, canWrite } = await api('inventory?kind=' + kind);
+  const { rows, canWrite, cursorOptions } = await api('inventory?kind=' + kind);
   if (route().name !== 'inventory' || route().a !== category) return;
   main.innerHTML = `<div class="page">
     <div class="titlebar"><h1>物品与装备</h1><span class="sp"></span>${canWrite ? `<button id="newInventory" class="primary small">新建${INVENTORY_NAMES[kind]}</button>` : ''}</div>
@@ -21,7 +21,7 @@ async function viewInventory(main, category) {
   const draw = () => {
     const q = filter.value.trim().toLowerCase();
     const visible = rows.filter(r => !q || r.name?.toLowerCase().includes(q) || String(r.id) === q);
-    list.innerHTML = visible.map(r => `<button type="button" class="catalog-row" data-item-id="${r.id}"><span class="num dim">${r.id}</span><span>${esc(r.name || '未命名')}</span><span class="dim">${Number(r.price) || 0} 金币</span></button>`).join('') || '<div class="empty">没有符合的条目</div>';
+    list.innerHTML = visible.map(r => `<button type="button" class="catalog-row" data-item-id="${r.id}"><span class="num dim">${r.id}</span><span>${esc(r.name || '未命名')}</span>${r.cursor ? `<span class="cur-badge" title="悬停鼠标形状">${cursorThumbHtml(r.cursor, cursorOptions, 15)}<span>${esc(cursorLabel(r.cursor, cursorOptions))}</span></span>` : ''}<span class="dim">${Number(r.price) || 0} 金币</span></button>`).join('') || '<div class="empty">没有符合的条目</div>';
   };
   filter.oninput = draw;
   list.onclick = event => { const row = event.target.closest('[data-item-id]'); if (row) edit(Number(row.dataset.itemId)); };
@@ -55,6 +55,11 @@ async function editInventory(kind, id) {
         <label>图标编号</label><div class="folder-input">${number('iconIndex', a.iconIndex, 0, 99999)}${r.iconset ? '<button type="button" class="small" data-icon>选图标</button>' : ''}</div>
         <label>价格</label>${number('price', a.price)}
         <label for="inventoryMaxItems">最大持有量</label><input id="inventoryMaxItems" type="number" min="1" max="${r.maxItemsLimit}" value="${r.maxItems ?? ''}" placeholder="引擎默认（通常为 99）">
+        <label>悬停鼠标形状</label>
+        <div class="folder-input" style="align-items:center">
+          <button type="button" class="small cur-btn ${r.cursor ? 'has-cur' : ''}" id="invCurBtn" title="鼠标悬停在背包/商店中的该条目或地图拾取物上时显示">${cursorThumbHtml(r.cursor || '', r.cursorOptions, 18)}<span>${esc(cursorLabel(r.cursor || '', r.cursorOptions, '跟随默认'))}</span></button>
+          ${kind === 'item' ? `<span class="dim" style="margin-left:8px">使用时</span><button type="button" class="small cur-btn ${r.useCursor ? 'has-cur' : ''}" id="invUseCurBtn" title="选中该物品准备对目标使用时显示的鼠标形状">${cursorThumbHtml(r.useCursor || '', r.cursorOptions, 18)}<span>${esc(cursorLabel(r.useCursor || '', r.cursorOptions, '跟随默认'))}</span></button>` : ''}
+        </div>
         <label for="inventoryDesc">说明</label><textarea id="inventoryDesc" rows="2" maxlength="1000">${esc(a.description)}</textarea>
         ${kind === 'item' ? effects : equipment}
         ${kind !== 'armor' ? `<label>动画</label>${select('animationId', valueOptions(kind === 'item' ? [{ id: -1, name: '普通攻击' }, ...r.animations] : r.animations, a.animationId || 0, '无'))}` : ''}
@@ -67,6 +72,23 @@ async function editInventory(kind, id) {
     const field = key => $(`[data-field="${key}"]`, d);
     const val = key => Number(field(key)?.value);
     const ok = $('[data-ok]', d);
+    let curVal = r.cursor || '';
+    let useCurVal = r.useCursor || '';
+    const paintCurBtn = (btn, v) => {
+      if (!btn) return;
+      btn.classList.toggle('has-cur', !!v);
+      btn.innerHTML = `${cursorThumbHtml(v, r.cursorOptions, 18)}<span>${esc(cursorLabel(v, r.cursorOptions, '跟随默认'))}</span>`;
+    };
+    const invCurBtn = $('#invCurBtn', d);
+    if (invCurBtn) invCurBtn.onclick = async () => {
+      const picked = await cursorPickerDialog({ title: '选择悬停鼠标形状', current: curVal, options: r.cursorOptions, allowEmpty: true, emptyLabel: '跟随全局默认' });
+      if (picked) { curVal = picked.cursor; paintCurBtn(invCurBtn, curVal); }
+    };
+    const invUseCurBtn = $('#invUseCurBtn', d);
+    if (invUseCurBtn) invUseCurBtn.onclick = async () => {
+      const picked = await cursorPickerDialog({ title: '选择使用该物品时的鼠标形状', current: useCurVal, options: r.cursorOptions, allowEmpty: true, emptyLabel: '跟随默认' });
+      if (picked) { useCurVal = picked.cursor; paintCurBtn(invUseCurBtn, useCurVal); }
+    };
     $$('[data-x], [data-close-link]', d).forEach(b => b.onclick = () => done(false));
     if (kind === 'item') bindItemUse(d);
     const icon = $('[data-icon]', d);
@@ -78,7 +100,7 @@ async function editInventory(kind, id) {
     ok.onclick = async () => {
       const report = $('[data-error]', d);
       report.textContent = '';
-      const fields = { kind, id, name: $('#inventoryName', d).value, description: $('#inventoryDesc', d).value, note: $('#inventoryNote', d).value, iconIndex: val('iconIndex'), price: val('price'), animationId: field('animationId') ? val('animationId') : 0 };
+      const fields = { kind, id, name: $('#inventoryName', d).value, description: $('#inventoryDesc', d).value, note: $('#inventoryNote', d).value, iconIndex: val('iconIndex'), price: val('price'), animationId: field('animationId') ? val('animationId') : 0, cursor: curVal, useCursor: kind === 'item' ? useCurVal : '' };
       const cap = $('#inventoryMaxItems', d).value;
       fields.maxItems = cap === '' ? null : Number(cap);
       if (kind === 'item') Object.assign(fields, { itypeId: val('itypeId'), scope: val('scope'), occasion: val('occasion'), consumable: $('#inventoryConsume', d).checked,

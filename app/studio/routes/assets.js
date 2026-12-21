@@ -13,6 +13,8 @@ const crypto = require('crypto');
 const { need, UserError } = require('../lib/util.js');
 const { listZip, extractEntry } = require('../core/zip.js');
 const { validName } = require('../core/audio-cues.js');
+const spriteFrames = require('../core/sprite-frames.js');
+const gameConfig = require('../core/game-config.js');
 
 const IMG_SUBS = ['pictures', 'characters', 'faces', 'tilesets', 'parallaxes', 'battlebacks1', 'battlebacks2', 'enemies', 'sv_actors', 'sv_enemies', 'animations', 'system', 'titles1', 'titles2'];
 const AUDIO_SUBS = ['bgm', 'bgs', 'me', 'se'];
@@ -146,7 +148,11 @@ module.exports = function (ctx) {
       }
       throw new UserError('删除图像失败，备份在 ' + backup + '。' + error.message);
     } finally { project.invalidateImages(); }
-    return { backup, remaining: !!project.findImage(sub, name) };
+    const remaining = !!project.findImage(sub, name);
+    if (!remaining && sub === 'characters' && spriteFrames.of(project.sys(), name)) {
+      try { T.store.edit(['System.json'], docs => spriteFrames.removeSheetFrames(docs['System.json'], name)); } catch { }
+    }
+    return { backup, remaining };
   }
 
   const inStage = (id, rel) => {
@@ -210,6 +216,8 @@ module.exports = function (ctx) {
         const subs = kind === 'img' ? IMG_SUBS : AUDIO_SUBS;
         const rows = [];
         const usage = kind === 'img' ? T.xref.counts('picture') : {};
+        const sys = project.sys();
+        const bindings = kind === 'img' ? gameConfig.readConfig(sys).cursor.assetBindings : {};
         for (const sub of subs) {
           const names = kind === 'img' ? project.listImages(sub) : listAudio(sub);
           for (const name of names) {
@@ -218,11 +226,12 @@ module.exports = function (ctx) {
             let st;
             try { st = fs.statSync(file); } catch { continue; }
             const used = kind !== 'img' ? 0 : isSheet(sub) ? T.xref.sheetRefs(sub, name).length : ((usage[name] || {}).total || 0);
-            rows.push({ kind, sub, name, size: st.size, mtime: st.mtimeMs, used, ext: path.extname(file) });
+            const cursor = kind === 'img' ? (bindings[`${sub}/${name}`] || '') : '';
+            rows.push({ kind, sub, name, size: st.size, mtime: st.mtimeMs, used, ext: path.extname(file), cursor });
           }
         }
         rows.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
-        return { kind, rows };
+        return { kind, rows, cursorOptions: gameConfig.cursorOptions(sys) };
       },
       'assets/staging': (T, q) => staging(String(q('id') || '')),
       'assets/audio'(T, q) {

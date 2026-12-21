@@ -127,23 +127,29 @@
   const isShadowingTile = id => isA3(id) || isA4(id);
   // 画地图上的一格，顺序和 MZ 引擎一模一样（Tilemap._addSpot）：
   //   下层：第 1、2 层 → 阴影 → 上一格是桌子时的桌沿 → 第 3、4 层（带 ☆ 标志 0x10 的除外）
-  //   上层：带 ☆ 的图块（在人物上面），按层的顺序最后画
+  //   上层：带 ☆ 的图块（指定行走层时，改为行走层上方的图块），按层的顺序最后画
   // data 读不到（地图外）= 0
-  function drawSpot(ctx, sheets, flags, data, w, h, x, y, dx, dy, s, visibleLayers = 0b1111) {
+  function drawSpot(ctx, sheets, flags, data, w, h, x, y, dx, dy, s, visibleLayers = 0b1111, walkLayer = 0) {
     const rd = (xx, yy, z) => {
       if (xx < 0 || yy < 0 || xx >= w || yy >= h || (z < 4 && !(visibleLayers & (1 << z)))) return 0;
       return data[(z * h + yy) * w + xx] || 0;
     };
     const t0 = rd(x, y, 0), t1 = rd(x, y, 1), t2 = rd(x, y, 2), t3 = rd(x, y, 3), shadow = rd(x, y, 4), up1 = rd(x, y - 1, 1);
-    const higher = id => !!(flags && (flags[id] & 0x10));
+    const higher = (id, z) => walkLayer ? z >= walkLayer : !!(flags && (flags[id] & 0x10));
     const table = id => isA2(id) && !!(flags && (flags[id] & 0x80));
     const upper = [];
-    const spot = id => { if (higher(id)) upper.push(id); else drawTile(ctx, sheets, id, dx, dy, s, flags); };
-    spot(t0); spot(t1);
+    const spot = (id, z) => { if (higher(id, z)) upper.push(id); else drawTile(ctx, sheets, id, dx, dy, s, flags); };
+    spot(t0, 0); spot(t1, 1);
     drawShadow(ctx, shadow, dx, dy, s);
-    if (table(up1) && !table(t1) && !isShadowingTile(t0)) drawTableEdge(ctx, sheets, up1, dx, dy, s);
-    spot(t2); spot(t3);
-    for (const id of upper) drawTile(ctx, sheets, id, dx, dy, s, flags);
+    if (table(up1) && !table(t1) && !isShadowingTile(t0)) {
+      if (walkLayer === 1) upper.push(-up1);
+      else drawTableEdge(ctx, sheets, up1, dx, dy, s);
+    }
+    spot(t2, 2); spot(t3, 3);
+    for (const id of upper) {
+      if (id < 0) drawTableEdge(ctx, sheets, -id, dx, dy, s);
+      else drawTile(ctx, sheets, id, dx, dy, s, flags);
+    }
   }
   // 调色板里的样子：地面用它的「单格」样子，墙和瀑布用两边都断开的样子
   function previewId(kindOrId) {
