@@ -23,7 +23,7 @@ function testFrontendClassify() {
     { key: 'a1', actorId: 1, name: '林默', nickname: '主角', speakerOnly: false, lines: 20, pages: 5 },
     { key: 'a2', actorId: 2, name: '彼岸花', nickname: '学生会长', speakerOnly: false, lines: 15, pages: 4 },
     { key: 'a3', actorId: 3, name: '萤草', nickname: '保健委员', speakerOnly: false, lines: 8, pages: 3 },
-    { key: 'a4', actorId: 4, name: '山兔', nickname: '探险队', speakerOnly: false, lines: 6, pages: 2 },
+    { key: 'a4', actorId: 4, name: '小兔', nickname: '探险队', speakerOnly: false, lines: 6, pages: 2 },
     { key: 'a5', actorId: 5, name: '路人甲', nickname: '', speakerOnly: false, lines: 2, pages: 1 },
     { key: 's:门卫', actorId: 0, name: '门卫', nickname: '', speakerOnly: true, lines: 3, pages: 1 },
     { key: 's:广播', actorId: 0, name: '广播', nickname: '', speakerOnly: true, lines: 1, pages: 1 },

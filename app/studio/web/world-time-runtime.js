@@ -131,8 +131,13 @@
     const schoolDay = weekdayOf(day, clock.weekOrigin) <= 5;
     setSw(namedId($dataSystem.switches, '平日'), schoolDay);
     setSw(namedId($dataSystem.switches, '休日'), !schoolDay);
-    if (notifyDay && day > prevDay && window.RpgStudioSoulCampus?.onClockNewDay) {
-      window.RpgStudioSoulCampus.onClockNewDay(day);
+    if (notifyDay && day > prevDay) {
+      // 通用跨日事件：具体工程或插件自己监听 rpgstudio:daychange，世界时间不直接调用任何专用插件。
+      try {
+        if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof window.CustomEvent === 'function') {
+          window.dispatchEvent(new window.CustomEvent('rpgstudio:daychange', { detail: { day, previousDay: prevDay } }));
+        }
+      } catch { }
     }
   }
 
@@ -299,7 +304,7 @@
   Window_RpgStudioClock.prototype = Object.create(Window_Base.prototype);
   Window_RpgStudioClock.prototype.constructor = Window_RpgStudioClock;
   Window_RpgStudioClock.prototype.initialize = function() {
-    const rich = !!$dataSystem?.rpgStudioSoulCampus?.enabled;
+    const rich = config()?.hudDetail === true;
     const width = rich ? 312 : 268;
     const height = rich ? 84 : 76;
     Window_Base.prototype.initialize.call(this, new Rectangle(Graphics.boxWidth - width - 56, 6, width, height));
@@ -324,8 +329,8 @@
     this.contents.fontSize = 15;
     const subColor = ls?.source === 'indoor' ? '#ffe6a3' : ls?.source === 'flashlight' ? '#a6c6ff' : ls?.source === 'moonlight' ? '#b7d4ff' : meta.detail.color;
     this.changeTextColor(subColor);
-    const lightTag = ls ? `${ls.icon} ${ls.label}` : '平安学园';
-    const sub = `${meta.detail.label} · ${lightTag}`;
+    const lightTag = ls ? `${ls.icon} ${ls.label}` : String(config()?.hudLabel || $dataSystem?.gameTitle || '');
+    const sub = lightTag ? `${meta.detail.label} · ${lightTag}` : meta.detail.label;
     this.drawText(sub, 0, 29, this.contentsWidth(), 'center');
     this.resetTextColor();
   };
@@ -521,7 +526,7 @@
   Window_RpgStudioSkipTime.prototype = Object.create(Window_Base.prototype);
   Window_RpgStudioSkipTime.prototype.constructor = Window_RpgStudioSkipTime;
   Window_RpgStudioSkipTime.prototype.initialize = function() {
-    const rich = !!$dataSystem?.rpgStudioSoulCampus?.enabled;
+    const rich = config()?.hudDetail === true;
     const width = rich ? 312 : 268;
     const height = 48;
     const topY = rich ? 92 : 84;
@@ -657,7 +662,7 @@
     return aura.entries[aura.entries.length - 1].text;
   }
 
-  // ---------- 玩家可自由编辑的 NPC 随机玩梗语录词库（平安京NPC语录.txt） ----------
+  // ---------- 玩家可自由编辑的 NPC 随机语录词库（文件由工程配置 rpgStudioNpcMemes.file 指定） ----------
   const npcMemeState = {
     loaded: false,
     loading: false,
@@ -689,7 +694,6 @@
     }
     const candidates = [];
     if (cfg && cfg.file) candidates.push(String(cfg.file));
-    if (!candidates.includes('平安京NPC语录.txt')) candidates.push('平安京NPC语录.txt');
     if (!candidates.includes('data/npc_memes.txt')) candidates.push('data/npc_memes.txt');
 
     const myReq = ++npcMemeState.reqId;
@@ -836,8 +840,8 @@
       if (mainIds.has(aid)) return true;
       if (explicitNpcIds.has(aid)) return false;
     }
-    // 校园剧情专属角色事件（如旧校舍寻扇中的妖狐），未显式标为 NPC 时默认视作主要角色
-    if (/<CampusNpc:/i.test(note)) return true;
+    // 标记了工程角色编号的剧情 NPC 事件，未显式标为 NPC 时默认视作主要角色。
+    if (/<RpgStudioNpc:/i.test(note)) return true;
     const ch = ev.characterName ? String(ev.characterName() || '') : '';
     if (ch && mainChars.has(ch)) return true;
     return false;
@@ -897,8 +901,8 @@
   }
 
   const NON_NPC_CHAR_RE = /(?:^!|^(?:\$)?(?:fx_|obj_|prop_|item_|door|chest|crystal|flame|switch|sign|light|spark|vehicle|boat|ship|airship))/i;
-  const NON_NPC_NOTE_RE = /<(?:RpgStudioNoMeme|RpgStudioNoAura|CampusLightSwitch|CampusPatch|CampusRiftVisible|RpgStudioObject|RpgStudioProp)\b/i;
-  const NON_NPC_NAME_RE = /(?:开关|电闸|灯控|结界|纸箱|折扇|宝箱|箱子|入口|出口|传送|裂隙|告示|招牌|牌子|黑板|书架|课桌|讲台|售货机|路灯|道具|拾取|展品|雕像|模型|妖魔|残影)/;
+  const NON_NPC_NOTE_RE = /<(?:RpgStudioNoMeme|RpgStudioNoAura|RpgStudioObject|RpgStudioProp)\b/i;
+  const NON_NPC_NAME_RE = /(?:开关|电闸|灯控|纸箱|宝箱|箱子|入口|出口|传送|告示|招牌|牌子|黑板|书架|课桌|讲台|售货机|路灯|道具|拾取|展品|雕像|模型)/;
 
   function isVisibleNpcEvent(ev) {
     if (!ev || ev._erased || ev.isTransparent?.()) return false;
@@ -911,12 +915,12 @@
   function isLivingNpcEvent(ev) {
     if (!isVisibleNpcEvent(ev)) return false;
     const ch = String(ev.characterName() || '');
-    // RPG Maker 标准：以 ! 开头的行走图（如 !$fx_fan 折扇、!$fx_switch 开关、!Door 门、!Chest 宝箱）一律是地图物件/特效，绝非活人 NPC
+    // RPG Maker 标准：以 ! 开头的行走图（如 !$fx_switch 开关、!Door 门、!Chest 宝箱、!$obj_xxx 摆件）一律是地图物件/特效，绝非活人 NPC
     if (typeof ImageManager !== 'undefined' && typeof ImageManager.isObjectCharacter === 'function' && ImageManager.isObjectCharacter(ch)) return false;
     if (NON_NPC_CHAR_RE.test(ch)) return false;
     const note = String(ev.event()?.note || '');
     if (NON_NPC_NOTE_RE.test(note)) return false;
-    const isMarkedPerson = /<(?:RpgStudioSchedule|CampusNpc|RpgStudioNpc)\b/i.test(note);
+    const isMarkedPerson = /<(?:RpgStudioSchedule|RpgStudioNpc)\b/i.test(note);
     if (!isMarkedPerson) {
       const name = String(ev.event()?.name || '');
       if (NON_NPC_NAME_RE.test(name)) return false;
@@ -948,7 +952,7 @@
     for (const ev of events) {
       if (!isVisibleNpcEvent(ev)) continue;
 
-      // 1. 原地循环喊话（支持单句或 ;; 分隔多句轮播，如猫厨哥喊猫掌柜、策划轮播吹五彩刀、围观群众错峰喊平安京退钱）
+      // 1. 原地循环喊话（支持单句或 ;; 分隔多句轮播）
       const chant = parseChantSpec(ev);
       if (chant) {
         if (ev._rsChantTimer === undefined) ev._rsChantTimer = chant.offset;
@@ -1026,7 +1030,7 @@
         state.minutes++;
         const nextMin = ((state.minutes % 1440) + 1440) % 1440;
         publish(world.clock, state, true);
-        // 真实校园日夜交接事件：天黑值日/在场式神自动开灯、22:00 宵禁断电切手电、06:00 天亮熄灯
+        // 真实日夜交接事件：天黑后自动开灯、22:00 宵禁断电切手电、06:00 天亮熄灯
         if (prevMin < 1100 && nextMin >= 1100 && typeof this.rpgStudioLightStatus === 'function') {
           const st = this.rpgStudioLightStatus();
           if (st.hasIndoor && !st.roomLightsOn) {

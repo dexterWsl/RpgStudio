@@ -44,10 +44,45 @@ const HEALTH = '/__rpgstudio_launcher';
 const askPort = args.includes('--port') ? Number(args[args.indexOf('--port') + 1]) : 0;
 const PORT = askPort > 0 && askPort < 65536 ? askPort : 8730 + (gameId % 200);
 
+// 工程自己的本地接口：js/rpgstudio/local-api.cjs 导出 (action, { method, query, body, gameRoot })，返回 { status, body }
+const localApi = (() => {
+  try { return require(path.join(ROOT, 'js', 'rpgstudio', 'local-api.cjs')); } catch (e) {
+    if (!e || e.code !== 'MODULE_NOT_FOUND') console.error('加载工程本地接口失败：' + (e && e.message || e));
+    return null;
+  }
+})();
+function sendLocal(res, out) {
+  const status = out && Number(out.status) ? Number(out.status) : 200;
+  const payload = out && Object.prototype.hasOwnProperty.call(out, 'body') ? out.body : out;
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+  res.end(JSON.stringify(payload === undefined ? null : payload));
+}
+function serveLocalApi(req, res, action, query) {
+  if (!localApi) { sendLocal(res, { status: 404, body: { ok: false, error: '这个工程没有提供本地接口' } }); return; }
+  if (req.method === 'GET') {
+    Promise.resolve().then(() => localApi(action, { method: 'GET', query, gameRoot: ROOT })).then(out => sendLocal(res, out)).catch(e => sendLocal(res, { status: 400, body: { ok: false, error: e.message } }));
+    return;
+  }
+  if (req.method === 'POST') {
+    let raw = '';
+    req.on('data', chunk => { raw += chunk; if (raw.length > 4 * 1024 * 1024) req.destroy(); });
+    req.on('end', () => {
+      let body = {};
+      try { body = raw ? JSON.parse(raw) : {}; } catch (e) { sendLocal(res, { status: 400, body: { ok: false, error: '请求内容不是 JSON：' + e.message } }); return; }
+      Promise.resolve().then(() => localApi(action, { method: 'POST', query, body, gameRoot: ROOT })).then(out => sendLocal(res, out)).catch(e => sendLocal(res, { status: 400, body: { ok: false, error: e.message } }));
+    });
+    return;
+  }
+  sendLocal(res, { status: 405, body: { ok: false, error: '本地接口只支持 GET / POST' } });
+}
 function serve(req, res) {
+  let u;
+  try { u = new URL(req.url, 'http://x'); } catch { res.writeHead(400); res.end(); return; }
+  const pathname = u.pathname;
+  if (pathname.startsWith('/__local_api/')) { serveLocalApi(req, res, pathname.slice('/__local_api/'.length), Object.fromEntries(u.searchParams.entries())); return; }
   if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); res.end(); return; }
   let rel;
-  try { rel = decodeURIComponent(new URL(req.url, 'http://x').pathname).replace(/^\\/+/, ''); } catch { res.writeHead(400); res.end(); return; }
+  try { rel = decodeURIComponent(pathname).replace(/^\\/+/, ''); } catch { res.writeHead(400); res.end(); return; }
   if (rel === HEALTH.slice(1)) { res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' }); res.end(ID); return; }
   if (!rel) rel = 'index.html';
   const file = path.resolve(ROOT, rel);

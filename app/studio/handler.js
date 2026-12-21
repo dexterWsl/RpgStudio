@@ -29,7 +29,7 @@ const { json, readBody, saveUpload, createHostGuard, createStatic } = require('.
 const { UserError } = require('./lib/util.js');
 
 const WEB = path.join(__dirname, 'web');
-const MODULES = ['core', 'events', 'maps', 'placing', 'tilesets', 'system', 'opening', 'names', 'people', 'images', 'gallery', 'projects', 'assets', 'progress', 'scenes', 'settlements', 'inventory', 'map-templates', 'games', 'quests', 'world-time', 'relationships', 'enemies', 'map-enemies', 'plugins', 'layered-portrait'].map(n => require('./routes/' + n + '.js'));
+const MODULES = ['core', 'events', 'maps', 'placing', 'tilesets', 'system', 'opening', 'names', 'people', 'images', 'gallery', 'projects', 'assets', 'progress', 'scenes', 'settlements', 'inventory', 'map-templates', 'games', 'quests', 'world-time', 'relationships', 'enemies', 'map-enemies', 'plugins', 'layered-portrait', 'local-api'].map(n => require('./routes/' + n + '.js'));
 const DEFAULT_MAX_UPLOAD = 4 * 1024 ** 3;   // 上传游戏 / 素材包的上限（opts.projects.maxUpload 可以改）
 const val = v => (typeof v === 'function' ? v() : v);
 
@@ -138,6 +138,25 @@ function createStudio(opts) {
       } else json(res, 200, out);
       return true;
     };
+    // 工程本地接口：/api/studio/local-api/<动作> 转发给工程自己的 js/rpgstudio/local-api.cjs
+    if (route.startsWith('local-api/')) {
+      const action = route.slice('local-api/'.length);
+      const query = Object.fromEntries(u.searchParams.entries());
+      if (req.method === 'GET') {
+        const out = await ctx.localApi(action, { method: 'GET', query, settingsFile: val(opts.settingsFile) });
+        json(res, out.status, out.body);
+        return true;
+      }
+      if (req.method === 'POST') {
+        if (opts.readOnly) throw new UserError('现在是只读模式');
+        const body = await readBody(req);
+        const out = await ctx.localApi(action, { method: 'POST', query, body, settingsFile: val(opts.settingsFile) });
+        json(res, out.status, out.body);
+        return true;
+      }
+      json(res, 405, { error: '本地接口只支持 GET / POST' });
+      return true;
+    }
     if (req.method === 'GET' && FREE_GET[route]) return send(await FREE_GET[route](q, req));
     if (req.method === 'POST' && UPLOAD[route]) {
       if (opts.readOnly) throw new UserError('现在是只读模式');

@@ -81,11 +81,11 @@ async function test() {
   const files = blankData({ title: '通用配置与光标测试', fonts: {} });
   // 补上第 2 个角色和第 1 个物品用于测试初始队伍、人物与物品光标
   files['Actors.json'].push({
-    ...files['Actors.json'][1], id: 2, name: '山兔', nickname: '元气兔',
+    ...files['Actors.json'][1], id: 2, name: '小蓝', nickname: '元气',
   });
   files['Items.json'].push({
     id: 1, animationId: 0, consumable: true, damage: { critical: false, elementId: 0, formula: '0', type: 0, variance: 20 },
-    description: '神秘钥匙', effects: [], hitType: 0, iconIndex: 1, itypeId: 1, name: '旧校舍钥匙', note: '剧情物品',
+    description: '神秘钥匙', effects: [], hitType: 0, iconIndex: 1, itypeId: 1, name: '仓库钥匙', note: '剧情物品',
     occasion: 0, price: 0, repeats: 1, scope: 7, speed: 0, successRate: 100, tpGain: 0,
   });
   // 给 Map001 加一个 2 页事件
@@ -173,7 +173,7 @@ async function test() {
 
     // 3. 保存完整游戏通用配置（原生字段 + 鼠标光标 + 操控 + 画面 + 音频 + 存档 + 术语）
     const upd = await api('system/update', {
-      title: '平安学园·通用配置版',
+      title: '示例学园·通用配置版',
       currency: '平安币',
       party: [1, 2],
       advanced: { screenWidth: 1280, screenHeight: 720, uiAreaWidth: 1280, uiAreaHeight: 720, fontSize: 24, windowOpacity: 210 },
@@ -228,7 +228,7 @@ async function test() {
 
     // 6. 物品与装备鼠标形状（悬停 + 使用时）读写与备注无损分离
     await api('inventory/save', {
-      kind: 'item', id: 1, name: '旧校舍钥匙', description: '神秘钥匙', note: '剧情物品',
+      kind: 'item', id: 1, name: '仓库钥匙', description: '神秘钥匙', note: '剧情物品',
       iconIndex: 1, price: 0, animationId: 0, itypeId: 2, scope: 7, occasion: 0, consumable: false,
       cursor: 'preset:pickup', useCursor: 'custom:wand',
     });

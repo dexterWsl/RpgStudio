@@ -106,7 +106,7 @@ function testStageLookRuntime() {
   const actors = [
     null,
     { id: 1, name: '林默', characterName: '$protagonist', characterIndex: 0, faceName: 'face_protagonist', faceIndex: 0 },
-    { id: 2, name: '彼岸花', characterName: '$higanbana', characterIndex: 0, faceName: 'face_higanbana', faceIndex: 0 },
+    { id: 2, name: '测试角色', characterName: '$testlook', characterIndex: 0, faceName: 'face_testlook', faceIndex: 0 },
   ];
   class Game_Actor {
     constructor(d) {
@@ -135,7 +135,7 @@ function testStageLookRuntime() {
     setImage(n, i) { this._characterName = n; this._characterIndex = i; }
     setupPageSettings() { this.setImage(this._page.image.characterName, this._page.image.characterIndex); }
   }
-  const npcFlower = new Game_Event('彼岸花·教室', '$higanbana', 0);
+  const npcTest = new Game_Event('测试角色·教室', '$testlook', 0);
   const npcOther = new Game_Event('路人甲', '$other', 0);
   let refreshed = 0;
 
@@ -165,37 +165,37 @@ function testStageLookRuntime() {
     $dataActors: actors,
     $dataSystem: {
       rpgStudioActorLooks: {
-        '2': [{ name: '礼服', characterName: '$higanbana_dress', characterIndex: 0, faceName: 'face_dress', faceIndex: 1 }],
+        '2': [{ name: '礼服', characterName: '$testlook_dress', characterIndex: 0, faceName: 'face_dress', faceIndex: 1 }],
       },
     },
     $gameActors: { _data: actorObjs, actor: id => actorObjs[id] },
     $gameParty: { leader: () => actorObjs[1], inBattle: () => false },
     $gamePlayer: { refresh() { refreshed++; } },
-    $gameMap: { events: () => [npcFlower, npcOther] },
+    $gameMap: { events: () => [npcTest, npcOther] },
     $gameTemp: {},
   });
   vm.runInContext(stage.pluginSource(), sandbox);
 
   assert(typeof registered.look === 'function', 'RpgStudio_Stage 应注册 look 指令');
-  // 执行换装：彼岸花 → 礼服
-  registered.look.call({}, { actor: '2', look: '礼服', sheet: '$higanbana_dress', index: '0', face: 'face_dress', faceIndex: '1' });
-  assert.equal(actorObjs[2]._characterName, '$higanbana_dress');
+  // 执行换装：测试角色 → 礼服
+  registered.look.call({}, { actor: '2', look: '礼服', sheet: '$testlook_dress', index: '0', face: 'face_dress', faceIndex: '1' });
+  assert.equal(actorObjs[2]._characterName, '$testlook_dress');
   assert.equal(actorObjs[2]._faceName, 'face_dress');
   assert.equal(actorObjs[2]._faceIndex, 1);
-  assert.equal(npcFlower._characterName, '$higanbana_dress', '当前地图上的对应 NPC 应立即换装');
+  assert.equal(npcTest._characterName, '$testlook_dress', '当前地图上的对应 NPC 应立即换装');
   assert.equal(npcOther._characterName, '$other', '无关 NPC 不受影响');
   assert(refreshed > 0);
 
   // 模拟切图后新事件页刷新：setupPageSettings 应自动保持已换装的礼服
-  const npcNextMap = new Game_Event('彼岸花', '$higanbana', 0);
+  const npcNextMap = new Game_Event('测试角色', '$testlook', 0);
   npcNextMap.setupPageSettings();
-  assert.equal(npcNextMap._characterName, '$higanbana_dress', '切图后对应 NPC 仍保持当前造型');
+  assert.equal(npcNextMap._characterName, '$testlook_dress', '切图后对应 NPC 仍保持当前造型');
 
   // 换回默认
-  registered.look.call({}, { actor: '2', look: '默认', sheet: '$higanbana', index: '0', face: 'face_higanbana', faceIndex: '0' });
-  assert.equal(actorObjs[2]._characterName, '$higanbana');
-  assert.equal(actorObjs[2]._faceName, 'face_higanbana');
-  assert.equal(npcFlower._characterName, '$higanbana', '换回默认后地图 NPC 也恢复原貌');
+  registered.look.call({}, { actor: '2', look: '默认', sheet: '$testlook', index: '0', face: 'face_testlook', faceIndex: '0' });
+  assert.equal(actorObjs[2]._characterName, '$testlook');
+  assert.equal(actorObjs[2]._faceName, 'face_testlook');
+  assert.equal(npcTest._characterName, '$testlook', '换回默认后地图 NPC 也恢复原貌');
 
   console.log('RpgStudio_Stage #换装 运行时联动（主角/角色数据 + 地图 NPC + 跨图保持 + 恢复默认）：通过');
 }
@@ -214,7 +214,7 @@ async function testEndToEndApiAndScript() {
 
   const files = blankData({ title: '多帧与换装测试', fonts: {} });
   Object.assign(files['Actors.json'][1], { name: '林默', characterName: '$hero', characterIndex: 0, faceName: 'face_hero', faceIndex: 0 });
-  files['Actors.json'].push({ ...files['Actors.json'][1], id: 2, name: '彼岸花', characterName: '$flower', characterIndex: 0, faceName: 'face_hero', faceIndex: 1 });
+  files['Actors.json'].push({ ...files['Actors.json'][1], id: 2, name: '测试角色', characterName: '$flower', characterIndex: 0, faceName: 'face_hero', faceIndex: 1 });
   const page = blankPage();
   page.list = [END()];
   files['Map001.json'].events[1] = { id: 1, name: '测试事件', x: 2, y: 2, pages: [page] };
@@ -268,7 +268,7 @@ async function testEndToEndApiAndScript() {
     assert.equal(adj.body.spec.idle, 1);
     assert.equal(adj.body.spec.speed, 1.5);
 
-    // 3. 给角色 2（彼岸花）关联多个小人造型（含多帧小人）
+    // 3. 给角色 2（测试角色）关联多个小人造型（含多帧小人）
     const look1 = await post('actor/look/save', {
       actorId: 2,
       name: '疾跑8帧',
@@ -294,7 +294,7 @@ async function testEndToEndApiAndScript() {
     assert.match(delBlocked.body.error, /引用/);
 
     // 4. 在事件中写 #换装 语法保存并验证无损 roundtrip
-    const scriptText = '彼岸花：准备换装！\n#换装 彼岸花 疾跑8帧\n#换装 彼岸花 默认';
+    const scriptText = '测试角色：准备换装！\n#换装 测试角色 疾跑8帧\n#换装 测试角色 默认';
     const at = { type: 'map', map: 1, ev: 1, page: 0 };
     const savedEv = await post('text', { at, text: scriptText });
     assert.equal(savedEv.status, 200, JSON.stringify(savedEv.body));
@@ -303,7 +303,7 @@ async function testEndToEndApiAndScript() {
     assert(fs.existsSync(path.join(jsDir, 'plugins', 'RpgStudio_Stage.js')), '使用 #换装 后应自动安装 RpgStudio_Stage.js');
 
     // 验证不存在的造型名会给出清晰报错
-    const badLook = await post('text', { at, text: '#换装 彼岸花 不存在造型' });
+    const badLook = await post('text', { at, text: '#换装 测试角色 不存在造型' });
     assert.equal(badLook.status, 400);
     assert.match(badLook.body.error, /还没有叫「不存在造型」的关联小人/);
 
@@ -318,7 +318,7 @@ async function testEndToEndApiAndScript() {
     const bustPng = encodePng(canvas(360, 520)).toString('base64');
     const upPort1 = await post('person/portrait/save', { key: 'a2', label: '默认', data: 'data:image/png;base64,' + bustPng });
     assert.equal(upPort1.status, 200);
-    assert.equal(upPort1.body.picture, '立绘/彼岸花_默认');
+    assert.equal(upPort1.body.picture, '立绘/测试角色_默认');
     assert.equal(upPort1.body.width, 360);
     assert.equal(upPort1.body.height, 520);
 
@@ -334,15 +334,15 @@ async function testEndToEndApiAndScript() {
     const allPorts = await (await fetch(base + 'actor/portraits')).json();
     assert.equal(allPorts.people.find(x => x.key === 'a2').portraits.length, 2);
 
-    // 在剧情里使用 #立绘 彼岸花 默认 左 与 #立绘 彼岸花 微笑 及 #退场 彼岸花
-    const portScript = '#立绘 彼岸花 默认 左\n彼岸花：你好。\n#立绘 彼岸花 微笑\n#退场 彼岸花';
+    // 在剧情里使用 #立绘 测试角色 默认 左 与 #立绘 测试角色 微笑 及 #退场 测试角色
+    const portScript = '#立绘 测试角色 默认 左\n测试角色：你好。\n#立绘 测试角色 微笑\n#退场 测试角色';
     const savePortEv = await post('text', { at, text: portScript });
     assert.equal(savePortEv.status, 200, JSON.stringify(savePortEv.body));
     const evPortView = await (await fetch(base + 'event?map=1&ev=1')).json();
     assert.equal(evPortView.pages[0].script.text.trim(), portScript);
 
-    // 简写 #立绘 彼岸花（未建分层立绘时自动匹配 整图立绘/彼岸花_默认）
-    const saveShort = await post('text', { at, text: '#立绘 彼岸花\n彼岸花：简写测试\n#退场 彼岸花' });
+    // 简写 #立绘 测试角色（未建分层立绘时自动匹配 整图立绘/测试角色_默认）
+    const saveShort = await post('text', { at, text: '#立绘 测试角色\n测试角色：简写测试\n#退场 测试角色' });
     assert.equal(saveShort.status, 200, JSON.stringify(saveShort.body));
 
     // 引用保护：正在被剧情引用的「默认」立绘不能直接删除

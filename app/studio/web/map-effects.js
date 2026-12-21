@@ -324,7 +324,8 @@
     let label = '室外日光';
     let icon = '☀';
     if (daylight === 'night') {
-      source = 'moonlight'; label = '异界残月'; icon = '☾';
+      const nightLabel = (typeof $dataSystem !== 'undefined') ? $dataSystem?.rpgStudioMapEffects?.lightLabels?.night : '';
+      source = 'moonlight'; label = (typeof nightLabel === 'string' && nightLabel.trim()) ? nightLabel.trim() : '夜晚'; icon = '☾';
     } else if (daylight === 'outdoor') {
       const hasNightLamp = (lights || []).some(l => l.target === 'tile' && l.schedule === 'night');
       if (curfew) {
@@ -846,7 +847,7 @@
     if (!name) return false;
     if (typeof Game_Event === 'function' && ch instanceof Game_Event) {
       const note = String(ch.event?.()?.note || '');
-      if (/<NoShadow>|<CampusLightSwitch>/i.test(note)) return false;
+      if (/<NoShadow>/i.test(note)) return false;
       // MZ 约定 `!` 前缀多为门/开关/道具/特效（如 `!$fx_switch`、`!$fx_seal`、`!$fx_rift`、`!$fx_fan`），除非显式 <ForceShadow>
       if (name.startsWith('!') && !/<ForceShadow>/i.test(note)) return false;
     }
@@ -935,10 +936,10 @@
       return { vx: nx * len, vy: ny * len * 0.86, castAlpha: 0.34, contactAlpha: 0.48, color: '26,20,14' };
     }
 
-    // 4. 户外自然天光（操场 / 商店街 / 平安神社）：白天随太阳东升西落动态投影，夜间靠近路灯/石灯笼按灯光偏转！
+    // 4. 户外自然天光（广场 / 街道 / 庭院）：白天随太阳东升西落动态投影，夜间靠近路灯/灯具按灯光偏转！
     if (daylight === 'outdoor') {
       if (status.phase === 'night') {
-        // 夜间靠近路灯/神社石灯笼时按灯具方向投出暖影
+        // 夜间靠近路灯/灯具时按灯具方向投出暖影
         let bestLamp = null, bestDist = tileW * 5.2;
         for (const lamp of streetLamps) {
           const lx = ($gameMap.adjustX(lamp.x) + 0.5) * tileW;
@@ -968,7 +969,7 @@
       return { vx: (sunDx / norm) * len, vy: (sunDy / norm) * len * 0.82, castAlpha: 0.32, contactAlpha: 0.46, color: '24,20,16' };
     }
 
-    // 5. 异界夜空等无窗地图（如残月平安京）：柔和斜上月影 + 扎实脚底接触影
+    // 5. 无窗的暗夜地图：柔和斜上月影 + 扎实脚底接触影
     return { vx: 24, vy: -22, castAlpha: 0.36, contactAlpha: 0.46, color: '14,10,30' };
   }
 

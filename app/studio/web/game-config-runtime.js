@@ -282,8 +282,8 @@
         if (this._rsGcShadow) this._rsGcShadow.visible = false;
         return;
       }
-      // 如果已有其它阴影插件（如校园阴影）绘制了阴影，不重复叠加
-      if (this._rsCampusShadow || this._shadowSprite) {
+      // 如果已有其它阴影插件绘制了阴影，不重复叠加
+      if (this._rsOtherShadow || this._shadowSprite) {
         if (this._rsGcShadow) this._rsGcShadow.visible = false;
         return;
       }
@@ -526,11 +526,11 @@
     // 4. 自动语义识别（仅对有实际可执行指令的交互事件生效）
     const list = Array.isArray(page.list) ? page.list : [];
     const hasAction = list.some(c => c && c.code !== 0 && c.code !== 108 && c.code !== 408);
-    if (!hasAction && !(dataEv && /<CampusNpc:|<MapEnemy/i.test(dataEv.note || ''))) return '';
+    if (!hasAction && !(dataEv && /<RpgStudioNpc:|<MapEnemy/i.test(dataEv.note || ''))) return '';
     const cCfg = (cfg && cfg.cursor) || {};
     const evName = (dataEv && dataEv.name) || '';
     const evNote = (dataEv && dataEv.note) || '';
-    if (list.some(c => c && c.code === 301) || /<MapEnemy|<CampusEnemy/i.test(evNote)) {
+    if (list.some(c => c && c.code === 301) || /<MapEnemy/i.test(evNote)) {
       return cCfg.hoverBattle || 'preset:battle';
     }
     if (list.some(c => c && c.code === 201)) {
@@ -541,7 +541,7 @@
     if ((hasLoot && !hasDialog) || /宝箱|拾取|道具|礼物|掉落/.test(evName)) {
       return cCfg.hoverPickup || 'preset:pickup';
     }
-    if (/<CampusNpc:/i.test(evNote) || hasDialog || (charName && !/^!/.test(charName))) {
+    if (/<RpgStudioNpc:/i.test(evNote) || hasDialog || (charName && !/^!/.test(charName))) {
       return cCfg.hoverTalk || 'preset:talk';
     }
     if (page.trigger <= 2) {
