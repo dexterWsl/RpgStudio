@@ -16,13 +16,15 @@ function installRuntimePlugin(root, backupsDir, { entry, source, backupPrefix })
   let next = list;
   if (!installed) {
     next = list.slice(0, end).trimEnd() + (entries.length ? ',\n' : '\n') + JSON.stringify(entry) + '\n' + list.slice(end);
-  } else if (installed.status !== entry.status) {
-    installed.status = entry.status;
-    next = list.slice(0, start) + '[\n' + entries.map(p => JSON.stringify(p)).join(',\n') + '\n' + list.slice(end);
+  } else {
+    let changed = false;
+    if (installed.status !== entry.status) { installed.status = entry.status; changed = true; }
+    if (entry.description != null && installed.description !== entry.description) { installed.description = entry.description; changed = true; }
+    if (changed) next = list.slice(0, start) + '[\n' + entries.map(p => JSON.stringify(p)).join(',\n') + '\n' + list.slice(end);
   }
 
   const file = path.join(root, 'js/plugins', entry.name + '.js');
-  const src = fs.readFileSync(source, 'utf8');
+  const src = typeof source === 'function' ? source() : fs.readFileSync(source, 'utf8');
   const exists = fs.existsSync(file);
   const replace = entry.status !== false && (!exists || fs.readFileSync(file, 'utf8') !== src);
   if (!replace && next === list) return;
@@ -45,6 +47,7 @@ function installRuntimePlugin(root, backupsDir, { entry, source, backupPrefix })
     write(file, src);
   }
   if (next !== list) write(listFile, next);
+  return replace ? (exists ? 'updated' : 'installed') : 'registered';
 }
 
 function ensureRuntimePlugin(ctx, plugin) {
@@ -52,7 +55,7 @@ function ensureRuntimePlugin(ctx, plugin) {
   need(fs.existsSync(path.join(root, 'js/plugins.js')), '这项功能需要带有 js/plugins.js 的完整游戏工程');
   if (ctx.workDataDir()) return;
   const backups = ctx.backupsDir() || path.join(root, 'backups', 'studio');
-  installRuntimePlugin(root, backups, { entry: plugin.ENTRY, source: plugin.SOURCE, backupPrefix: plugin.ENTRY.name });
+  installRuntimePlugin(root, backups, { entry: plugin.ENTRY, source: plugin.pluginSource || plugin.SOURCE, backupPrefix: plugin.ENTRY.name });
 }
 
 module.exports = { installRuntimePlugin, ensureRuntimePlugin };

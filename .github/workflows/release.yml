@@ -28,12 +28,21 @@ jobs:
       # 版本号：tag 优先，其次手动输入，最后退回 app/version.json
       - name: 定版本号
         id: ver
+        env:
+          MANUAL_VERSION: ${{ inputs.version }}
         run: |
-          V="${{ github.ref_name }}"
-          if [ -n "${{ inputs.version }}" ]; then V="${{ inputs.version }}"; fi
+          V="$MANUAL_VERSION"
+          if [ -z "$V" ] && [ "$GITHUB_REF_TYPE" = tag ]; then V="$GITHUB_REF_NAME"; fi
+          if [ -z "$V" ]; then V="$(node -p "require('./app/version.json').version")"; fi
           V="${V#v}"
+          [[ "$V" =~ ^[0-9]+(\.[0-9]+)+$ ]] || { echo '请使用数字和点组成的版本号'; exit 1; }
           echo "version=$V" >> "$GITHUB_OUTPUT"
           echo "版本：$V"
+          if [ -f "docs/releases/$V.md" ]; then
+            echo 'notes<<END_RELEASE_NOTES' >> "$GITHUB_OUTPUT"
+            cat "docs/releases/$V.md" >> "$GITHUB_OUTPUT"
+            printf '\nEND_RELEASE_NOTES\n' >> "$GITHUB_OUTPUT"
+          fi
 
       - name: 语法检查
         run: |
@@ -63,6 +72,8 @@ jobs:
             dist-lite/*.zip
             dist-lite/*.sha256
           body: |
+            ${{ steps.ver.outputs.notes }}
+
             ## 下载哪个
 
             | 文件 | 说明 |

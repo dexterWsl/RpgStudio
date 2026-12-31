@@ -85,6 +85,14 @@ ok(sp.disable === '!s[24]' && sp.hide === 'v[11]<2' && sp.text === '甲' && cc.j
 ok(cc.split(' 乙<<[s[1]]>>').text === ' 乙', '标记在文字中间也认（插件 2.4 起）');
 const need = cc.needs(label, () => '');
 ok(/开关 24 为开/.test(need.lock) && /变量 11 ≥ 2/.test(need.hide), '给人看的是「要满足什么」：' + JSON.stringify(need));
+if (P.has('var', 1) && P.has('var', 2)) {
+  const day = merge([END()], '#变量 2 = 变量 1\n#如果 变量 1 > 变量 2\n#退出事件\n#结束');
+  ok(day[0].code === 122 && day[0].parameters.join() === '2,2,0,1,1', '记录日期使用原生变量操作');
+  ok(day[1].code === 111 && day[1].parameters.join() === '1,1,1,2,3' && day[2].code === 115, '比较两个变量并提前结束事件');
+  const src = T.merger.analyzeList(day, { baseIndent: 0 }).text;
+  ok(src.includes(' = 变量 ') && src.includes('#退出事件') && !src.includes('#原样'), '变量赋值和退出指令可以回显');
+  ok(JSON.stringify(merge([END()], src)) === JSON.stringify(day), '记录日与次日条件能用写法重新生成');
+}
 // 阅读视图 / 预览
 const ch = merge([END()], '#选项 <<[!s[1]]>>甲 | (([v[2]<3]))乙 | 丙\n#1 ：一\n#2 ：二\n#3 ：三');
 const rows = T.describer.outline(ch).filter(r => r.code === 402);

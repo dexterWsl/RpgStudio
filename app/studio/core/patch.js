@@ -10,29 +10,14 @@ const crypto = require('crypto');
 const os = require('os');
 const { UserError } = require('../lib/util.js');
 const { listZip, extractEntry } = require('./zip.js');
-const mapEffects = require('./map-effects.js');
-const variableRules = require('./variable-rules.js');
-const quests = require('./quests.js');
-const worldTime = require('./world-time.js');
-const mapEnemies = require('./map-enemies.js');
-const shop = require('./shop.js');
-const directions = require('./directions.js');
-const animated = require('./animated-portrait.js');
-const layered = require('./layered-portrait.js');
-const stage = require('./stage.js');
-const pageConditions = require('./page-conditions.js');
+const { library } = require('./plugin-market.js');
 
 const SCAN = ['data', 'www/data', 'img', 'www/img', 'audio', 'www/audio', 'movies', 'www/movies'];
 const SKIP = /(^|\/)(__MACOSX|\.DS_Store|Thumbs\.db|desktop\.ini)(\/|$)/i;
 const INDEXED = new Set(['switches', 'variables']);
 const LIMIT = 512 * 1048576;
 
-const PLUGIN_RELS = [
-  'js/plugins.js', stage.PLUGIN_FILE, mapEffects.PLUGIN_FILE, variableRules.PLUGIN_FILE,
-  require('./games').PLUGIN_FILE, quests.PLUGIN_FILE, worldTime.PLUGIN_FILE, mapEnemies.PLUGIN_FILE, shop.PLUGIN_FILE,
-  directions.PLUGIN_FILE, animated.PLUGIN_FILE, layered.PLUGIN_FILE, pageConditions.PLUGIN_FILE,
-  require('./custom-menu.js').PLUGIN_FILE,
-];
+const PLUGIN_RELS = ['js/plugins.js', ...library.map(({ plugin }) => plugin.PLUGIN_FILE)];
 
 const abs = (root, rel) => path.join(root, ...String(rel || '').split('/'));
 const sha1 = buf => crypto.createHash('sha1').update(buf).digest('hex');
@@ -248,6 +233,19 @@ function readManifest(dest) {
 function buildExport(baselineDir, gameDir) {
   const manifest = readManifest(baselineDir);
   const current = scan(gameDir);
+  // 按当前工程的启用记录核对。旧版快照没有记录的新插件也必须随包交付。
+  for (const prefix of ['', 'www/']) {
+    const rel = prefix + 'js/plugins.js';
+    if (!current[rel]) continue;
+    const src = fs.readFileSync(abs(gameDir, rel), 'utf8');
+    let entries;
+    try { entries = JSON.parse(src.slice(src.indexOf('['), src.lastIndexOf(']') + 1)); } catch { continue; }
+    if (!Array.isArray(entries)) continue;
+    const missing = library.filter(({ plugin, id }) => entries.some(e => e?.name === id && e.status) &&
+      !current[prefix + plugin.PLUGIN_FILE]);
+    if (missing.length) throw new UserError('请先到插件市场修复缺失的脚本：' +
+      missing.map(({ plugin }) => prefix + plugin.PLUGIN_FILE).join('、'));
+  }
   const names = new Set([...Object.keys(manifest.files || {}), ...Object.keys(current)]);
   const files = [], blobs = [], playable = [];
   for (const rel of [...names].sort()) {

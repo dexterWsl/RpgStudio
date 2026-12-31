@@ -3,46 +3,58 @@
  * @plugindesc rpgStudio 世界时间与人物日程
  * @command 跳到
  * @text 跳到
- * @desc 把时钟拨到今天的某个时刻，或睡到次日 07:40
+ * @desc 把时钟拨到今天的某个时刻，或睡到次日 工程设置的起床时间
  * @arg time
  * @text 时刻
- * @desc 08:30 这种今天的时刻；次日 = 明天 07:40
+ * @desc 08:30 这种今天的时刻；次日 = 明天 工程设置的起床时间
  * @default 次日
  */
 (() => {
   'use strict';
-  const PERIODS = ['上课', '课余', '部活', '夜间', '深夜'];
-  const WEEKDAYS = ['月曜日', '火曜日', '水曜日', '木曜日', '金曜日', '土曜日', '日曜日'];
-  const WAKE = 7 * 60 + 30;
-  // 权威时间段起点（与全校 NPC 日程、昼夜室外/室内光照、22:00 宵禁 100% 同步对齐）
-  const PERIOD_STOPS = [
-    { start: 450,  timeText: '07:30', label: '上午上课', color: '#dff0ff', period: '上课' },
-    { start: 720,  timeText: '12:00', label: '午休课余', color: '#fff3c4', period: '课余' },
-    { start: 800,  timeText: '13:20', label: '下午上课', color: '#ffffff', period: '上课' },
-    { start: 930,  timeText: '15:30', label: '放学部活', color: '#ffd8a8', period: '部活' },
-    { start: 1020, timeText: '17:00', label: '黄昏归途', color: '#ffae70', period: '部活' },
-    { start: 1110, timeText: '18:30', label: '校园夜色', color: '#b7ccff', period: '夜间' },
-    { start: 1320, timeText: '22:00', label: '深夜宵禁', color: '#9eb4f0', period: '深夜' },
-  ];
+  // 不依赖数据库中的开关名称。编辑器和游戏共用同一套缺省值。
+  function rulesOf(world) {
+    const raw = world?.rules || {};
+    const periods = (Array.isArray(raw.periods) && raw.periods.length ? raw.periods : [
+      { start: 360, label: '清晨' }, { start: 480, label: '上午' }, { start: 720, label: '下午' },
+      { start: 1020, label: '黄昏' }, { start: 1140, label: '夜晚' },
+    ]).map(p => ({
+      ...p, timeText: String(Math.floor(p.start / 60)).padStart(2, '0') + ':' + String(p.start % 60).padStart(2, '0'),
+      period: p.period || p.label, color: p.color || '#dff0ff', switchId: p.switchId || 0,
+    })).sort((a, b) => a.start - b.start);
+    return {
+      wake: world?.clock?.start ?? 480, quickSkip: false, weekdaySwitch: 0, weekendSwitch: 0,
+      weekdays: ['周一', '周二', '周三', '周四', '周五', '周六', '周日'], ...raw, periods,
+      lighting: { dawn: 360, dusk: 1020, night: 1100, nightOnly: false, npcLights: false,
+        npcText: '', blackout: false, from: 1320, to: 360, notice: '', ...raw.lighting },
+    };
+  }
+  if (typeof Game_Map === 'undefined' && typeof module === 'object' && module.exports) {
+    module.exports = { rulesOf };
+    return;
+  }
   const config = () => $dataSystem?.rpgStudioWorldTime;
+  let cachedWorld, cachedRules;
+  const rules = () => {
+    const world = config();
+    if (!cachedRules || cachedWorld !== world) {
+      cachedWorld = world;
+      cachedRules = rulesOf(world);
+    }
+    return cachedRules;
+  };
   const clockState = clock => {
     if (!$gameSystem._rpgStudioClock) $gameSystem._rpgStudioClock = { minutes: clock.start, frames: 0 };
     return $gameSystem._rpgStudioClock;
   };
   const inSlot = (minute, start, end) => start < end ? minute >= start && minute < end : minute >= start || minute < end;
-  const namedId = (list, name) => {
-    if (!list) return 0;
-    for (let i = 1; i < list.length; i++) if (list[i] === name) return i;
-    return 0;
-  };
   const weekdayOf = (day, origin) => {
     const o = origin >= 1 && origin <= 7 ? origin : 1;
     return ((day - 1 + o - 1) % 7) + 1;
   };
   const currentStopOf = minute => {
     const m = ((minute % 1440) + 1440) % 1440;
-    let cur = PERIOD_STOPS[PERIOD_STOPS.length - 1];
-    for (const s of PERIOD_STOPS) {
+    let cur = rules().periods[rules().periods.length - 1];
+    for (const s of rules().periods) {
       if (m >= s.start) cur = s;
     }
     return cur;
@@ -55,17 +67,17 @@
   function nextPeriodTarget(totalMinutes) {
     const dayIndex = Math.floor(totalMinutes / 1440);
     const minute = ((totalMinutes % 1440) + 1440) % 1440;
-    const sameDay = PERIOD_STOPS.find(s => s.start > minute);
+    const sameDay = rules().periods.find(s => s.start > minute);
     if (sameDay) {
       return {
         targetMinutes: dayIndex * 1440 + sameDay.start,
         day: dayIndex + 1,
         isNextDay: false,
-        isNewMorning: minute < 360 && sameDay.start >= 360,
+        isNewMorning: minute < rules().lighting.dawn && sameDay.start >= rules().lighting.dawn,
         stop: sameDay,
       };
     }
-    const first = PERIOD_STOPS[0];
+    const first = rules().periods[0];
     return {
       targetMinutes: (dayIndex + 1) * 1440 + first.start,
       day: dayIndex + 2,
@@ -109,7 +121,7 @@
   const clockMeta = (clock, state) => {
     const day = Math.floor(state.minutes / 1440) + 1;
     const minute = ((state.minutes % 1440) + 1440) % 1440;
-    const week = WEEKDAYS[weekdayOf(day, clock.weekOrigin) - 1];
+    const week = rules().weekdays[weekdayOf(day, clock.weekOrigin) - 1];
     const hh = String(Math.floor(minute / 60)).padStart(2, '0');
     const mm = String(minute % 60).padStart(2, '0');
     const detail = detailedPeriodOf(minute);
@@ -122,15 +134,17 @@
 
   function publish(clock, state, notifyDay = false) {
     const day = Math.floor(state.minutes / 1440) + 1, minute = ((state.minutes % 1440) + 1440) % 1440;
-    const prevDay = clock.dayVariable ? $gameVariables.value(clock.dayVariable) : day;
+    const prevDay = state.publishedDay ?? day;
+    state.publishedDay = day;
     setVar(clock.dayVariable, day);
     setVar(clock.minuteVariable, minute);
-    setVar(clock.weekdayVariable || namedId($dataSystem.variables, '曜日'), weekdayOf(day, clock.weekOrigin));
-    const period = periodOf(minute);
-    for (const name of PERIODS) setSw(namedId($dataSystem.switches, name), name === period);
-    const schoolDay = weekdayOf(day, clock.weekOrigin) <= 5;
-    setSw(namedId($dataSystem.switches, '平日'), schoolDay);
-    setSw(namedId($dataSystem.switches, '休日'), !schoolDay);
+    setVar(clock.weekdayVariable, weekdayOf(day, clock.weekOrigin));
+    const r = rules();
+    const active = currentStopOf(minute);
+    for (const id of new Set(r.periods.map(p => p.switchId).filter(Boolean))) setSw(id, id === active.switchId);
+    const weekday = weekdayOf(day, clock.weekOrigin) <= 5;
+    setSw(r.weekdaySwitch, weekday);
+    setSw(r.weekendSwitch, !weekday);
     if (notifyDay && day > prevDay) {
       // 通用跨日事件：具体工程或插件自己监听 rpgstudio:daychange，世界时间不直接调用任何专用插件。
       try {
@@ -148,7 +162,7 @@
     const next = nextPeriodTarget(state.minutes);
     state.minutes = next.targetMinutes;
     state.frames = 0;
-    if (next.isNewMorning && typeof $gameMap?.rpgStudioResetRoomLights === 'function') {
+    if (rules().lighting.nightOnly && next.isNewMorning && typeof $gameMap?.rpgStudioResetRoomLights === 'function') {
       $gameMap.rpgStudioResetRoomLights();
     }
     publish(world.clock, state, !options.skipDayHook);
@@ -199,7 +213,7 @@
       skipToNextPeriod({ skipDayHook });
       return;
     }
-    if (!text || text === '次日' || text === '明天') state.minutes = (Math.floor(state.minutes / 1440) + 1) * 1440 + WAKE;
+    if (!text || text === '次日' || text === '明天') state.minutes = (Math.floor(state.minutes / 1440) + 1) * 1440 + rules().wake;
     else {
       const m = /^(\d{1,2})[:：](\d{2})$/.exec(text);
       if (!m) return;
@@ -218,7 +232,7 @@
     const state = clockState(world.clock);
     const curMin = ((state.minutes % 1440) + 1440) % 1440;
     const targetDay = Math.max(1, Math.floor(Number(day) || 1));
-    state.minutes = (targetDay - 1) * 1440 + (curMin < 460 || curMin >= 1320 ? 510 : curMin);
+    state.minutes = (targetDay - 1) * 1440 + (rules().syncStart != null && (curMin < rules().wake || curMin >= rules().lighting.from) ? rules().syncStart : curMin);
     state.frames = 0;
     publish(world.clock, state, false);
     if ($gameMap) $gameMap.requestRefresh();
@@ -297,7 +311,7 @@
     }
   }
 
-  // ---------- 升级版右上角校园时钟 HUD ----------
+  // ---------- 世界时钟 HUD ----------
   function Window_RpgStudioClock() {
     this.initialize(...arguments);
   }
@@ -358,6 +372,8 @@
       const minute = ((clockState(world.clock).minutes % 1440) + 1440) % 1440;
       const active = slots.find(slot => inSlot(minute, slot.start, slot.end));
       if (active) {
+        if (this._wtSlot !== active) this._wtWpIdx = 0;
+        this._wtLeftDone = false;
         this._wtSlot = active;
         this._wtLeaving = null;
         this._wtWasActive = true;
@@ -379,6 +395,7 @@
           return eventConditions.apply(this, arguments);
         }
         this._wtWasActive = false;
+        this._wtSlot = null;
         return false;
       }
     }
@@ -388,13 +405,13 @@
   // ---------- 挂钩事件自主移动：房内多点巡逻 + 停留观望冒泡 + 换房走向门口 ----------
   const _evInit = Game_Event.prototype.initialize;
   Game_Event.prototype.initialize = function(mapId, eventId) {
-    _evInit.call(this, mapId, eventId);
     this._wtMoveTimer = 30 + ((eventId * 37) % 110);
     this._wtWpIdx = 0;
     this._wtLeaving = null;
     this._wtWasActive = false;
     this._wtLeftDone = false;
     this._wtStuck = 0;
+    _evInit.call(this, mapId, eventId);
   };
 
   const _updateSelfMove = Game_Event.prototype.updateSelfMovement;
@@ -490,7 +507,7 @@
     for (const ev of this.events()) {
       if (ev?._wtSlot?.waypoints?.length) {
         const wps = ev._wtSlot.waypoints;
-        const pickIdx = Math.floor(Math.random() * wps.length);
+        const pickIdx = ev._wtSlot.roam ? Math.floor(Math.random() * wps.length) : 0;
         const pick = wps[pickIdx];
         if (pick && !$gamePlayer.pos(pick.x, pick.y) && this.isPassable(pick.x, pick.y, 2)) {
           ev.locate(pick.x, pick.y);
@@ -513,7 +530,7 @@
 
   // ---------- 右上角「跳过至下个时间段」精致快捷按钮（支持鼠标点击 & 键盘 T 键） ----------
   function canQuickSkipOnMap() {
-    if (!config()) return false;
+    if (!config() || !rules().quickSkip) return false;
     if (typeof Scene_Map === 'undefined' || !(SceneManager._scene instanceof Scene_Map)) return false;
     if (SceneManager.isSceneChanging()) return false;
     if ($gameMessage?.isBusy() || $gameMap?.isEventRunning() || $gamePlayer?.isTransferring()) return false;
@@ -587,9 +604,11 @@
   Scene_Map.prototype.createDisplayObjects = function() {
     createDisplay.apply(this, arguments);
     this._rpgStudioClockWindow = new Window_RpgStudioClock();
-    this._rpgStudioSkipWindow = new Window_RpgStudioSkipTime();
     this.addWindow(this._rpgStudioClockWindow);
-    this.addWindow(this._rpgStudioSkipWindow);
+    if (config() && rules().quickSkip) {
+      this._rpgStudioSkipWindow = new Window_RpgStudioSkipTime();
+      this.addWindow(this._rpgStudioSkipWindow);
+    }
   };
 
   const isMapTouchOk = Scene_Map.prototype.isMapTouchOk;
@@ -686,15 +705,13 @@
     if (!force && npcMemeState.loading && npcMemeState.promise) return npcMemeState.promise;
     if (!force && npcMemeState.loaded) return Promise.resolve(npcMemeState.lines);
     const cfg = $dataSystem?.rpgStudioNpcMemes;
-    if (cfg && cfg.enabled === false) {
+    if (!cfg?.file || cfg.enabled === false) {
       npcMemeState.loaded = true;
       npcMemeState.loading = false;
       npcMemeState.lines = [];
       return Promise.resolve([]);
     }
-    const candidates = [];
-    if (cfg && cfg.file) candidates.push(String(cfg.file));
-    if (!candidates.includes('data/npc_memes.txt')) candidates.push('data/npc_memes.txt');
+    const candidates = [String(cfg.file)];
 
     const myReq = ++npcMemeState.reqId;
     npcMemeState.loading = true;
@@ -853,6 +870,7 @@
 
   function updateRandomNpcMemes(map) {
     if (!map || !window.RpgStudioStageFloat) return;
+    if (!$dataSystem.rpgStudioNpcMemes?.file || $dataSystem.rpgStudioNpcMemes.enabled === false) return;
     if (!npcMemeState.loaded && !npcMemeState.loading) {
       loadNpcMemes(false);
       return;
@@ -1026,28 +1044,21 @@
       state.frames++;
       if (state.frames >= Math.max(15, Math.round(world.clock.secondsPerMinute * 60))) {
         state.frames = 0;
-        const prevMin = ((state.minutes % 1440) + 1440) % 1440;
         state.minutes++;
         const nextMin = ((state.minutes % 1440) + 1440) % 1440;
         publish(world.clock, state, true);
-        // 真实日夜交接事件：天黑后自动开灯、22:00 宵禁断电切手电、06:00 天亮熄灯
-        if (prevMin < 1100 && nextMin >= 1100 && typeof this.rpgStudioLightStatus === 'function') {
-          const st = this.rpgStudioLightStatus();
-          if (st.hasIndoor && !st.roomLightsOn) {
-            const presentNpc = this.events().find(e => e?._wtSlot && !e._wtLeaving);
-            if (presentNpc) {
-              this.rpgStudioSetRoomLights(true, false);
-              showBubble(presentNpc, 9); // 💡 灯泡气泡
-              floatLeaveHint(presentNpc, '天黑了，我来把室内的灯打开吧！');
-            }
+        const lighting = rules().lighting;
+        if (lighting.nightOnly && nextMin === lighting.dawn) this.rpgStudioResetRoomLights?.();
+        if (lighting.npcLights && nextMin === lighting.night) {
+          const st = this.rpgStudioLightStatus?.();
+          const npc = this.events().find(e => e?._wtSlot && !e._wtLeaving && !e._erased && e.page());
+          if (st?.hasIndoor && !st.roomLightsOn && npc && this.rpgStudioSetRoomLights(true, false).ok) {
+            showBubble(npc, 9);
+            if (lighting.npcText) floatLeaveHint(npc, lighting.npcText);
           }
-        } else if (prevMin < 1320 && nextMin >= 1320 && typeof this.rpgStudioLightStatus === 'function') {
-          const st = this.rpgStudioLightStatus();
-          if (st.hasIndoor) {
-            if (window.RpgStudioStageFloat) window.RpgStudioStageFloat(null, '【22:00 宵禁】教学楼总闸断电，已开启随身手电');
-          }
-        } else if (prevMin < 360 && nextMin >= 360 && typeof this.rpgStudioResetRoomLights === 'function') {
-          this.rpgStudioResetRoomLights();
+        }
+        if (lighting.blackout && nextMin === lighting.from && lighting.notice && this.rpgStudioLightStatus?.().hasIndoor) {
+          window.RpgStudioStageFloat?.(null, lighting.notice);
         }
         this.requestRefresh();
       }
@@ -1064,11 +1075,13 @@
   Game_Map.prototype.setup = function(mapId) {
     _setupMapMemes.call(this, mapId);
     npcMemeState.timer = 65;
-    loadNpcMemes(true);
-    loadPeopleMeta(true);
+    if ($dataSystem.rpgStudioNpcMemes?.file && $dataSystem.rpgStudioNpcMemes.enabled !== false) {
+      loadNpcMemes(true);
+      loadPeopleMeta(true);
+    }
   };
 
-  // 暴露全局时钟与日程查询 API（供编辑器预览、学生手册与事件脚本调用）
+  // 暴露全局时钟与日程查询 API（供编辑器预览、工程插件与事件脚本调用）
   window.RpgStudioWorldTime = {
     getClockInfo: () => {
       const world = config();
@@ -1076,7 +1089,7 @@
     },
     getNextPeriodInfo,
     skipToNextPeriod,
-    PERIOD_STOPS,
+    get PERIOD_STOPS() { return rules().periods; },
     jumpClock,
     syncClockDay,
     activeSlotFor,

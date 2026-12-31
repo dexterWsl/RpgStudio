@@ -16,9 +16,9 @@ const STAIRS = [[0, '清除'], [8, '↑'], [6, '→'], [2, '↓'], [4, '←']];
 const STAIR_LABELS = { 0: '无', 8: '向上', 6: '向右', 2: '向下', 4: '向左' };
 const WEATHER_LABELS = { inherit: '沿用当前天气', none: '无天气效果', rain: '雨', storm: '暴雨', snow: '雪' };
 const LIGHT_LABELS = { circle: '圆形', flashlight: '扇形（手电筒）', window: '窗格透光（随时间变向变色）' };
-const DAYLIGHT_LABELS = { off: '关闭（固定黑幕）', indoor: '室内窗光（随时间自然变化）', outdoor: '户外天光（操场/市区/神社随日夜变化）', dim: '昏暗旧屋（随时间微暗变化）', night: '异界夜空（常驻冷月夜色）' };
+const DAYLIGHT_LABELS = { off: '关闭（固定黑幕）', indoor: '室内窗光（随时间自然变化）', outdoor: '户外天光（随日夜变化）', dim: '昏暗旧屋（随时间微暗变化）', night: '夜空（常驻冷月夜色）' };
 const LIGHT_SCHEDULE_LABELS = { always: '全天常亮', day: '仅白天（窗光日照）', dusk: '仅黄昏（夕阳余晖）', night: '仅夜间（入夜自动开灯）' };
-const LIGHT_ROLE_LABELS = { general: '普通光源', indoor: '室内照明（受房间开关控制）', emergency: '应急/手电（摸黑或宵禁亮）' };
+const LIGHT_ROLE_LABELS = { general: '普通光源', indoor: '室内照明（受房间开关控制）', emergency: '应急照明（夜间无灯或断电时亮）' };
 const charCache = new Map();
 function loadSheet(name) {
   if (!charCache.has(name)) charCache.set(name, new Promise(res => { const im = new Image(); im.onload = () => res(im); im.onerror = () => res(null); im.src = img('characters', name); }));
@@ -116,6 +116,7 @@ async function viewMap(main, id, mode, opts = {}) {
   main.innerHTML = `<div class="page wide">
     <div class="crumbs">${parentChain.map(x => `<a href="#/map/${x.id}">${esc(x.name)}</a><span>›</span>`).join('')}</div>
     <div class="titlebar"><h1><span class="id num">地图 ${m.id}</span>${esc(m.name)}</h1>${m.displayName ? `<span class="tag">显示名：${esc(m.displayName)}</span>` : ''}
+      <button class="small" id="mapSwitch" title="按地图编号或名称查找">切换地图</button>
       <span class="sp"></span>
       <button class="small" id="mapPlay" title="跳过标题，直接从这张地图开始（开始地图就站在开始位置，别的地图找一格能站的）">▶ 在这里试玩</button>
       <button class="small" id="mapWeather">天气</button>
@@ -166,6 +167,12 @@ async function viewMap(main, id, mode, opts = {}) {
   $('#gridToggle').onchange = e => { ME.grid = e.target.checked; try { localStorage.setItem('studio.grid', ME.grid ? '1' : '0'); } catch { } drawOverlay(); };
   $('#lblToggle').onchange = e => { S.labels = e.target.checked; remember(); $('#board').classList.toggle('labels', S.labels); };
   $('#mapProps').onclick = () => mapPropsDialog();
+  $('#mapSwitch').onclick = async event => {
+    const button = event.currentTarget;
+    const maps = new Map(S.maps.map(x => [x.id + ' · ' + (x.name || '未命名') + (x.id === m.id ? '（当前）' : ''), x.id]));
+    const id = maps.get(await chooseDialog('切换地图', [...maps.keys()]));
+    if (button.isConnected && id && id !== m.id) location.hash = '#/map/' + id;
+  };
   $('#mapWeather').onclick = () => mapWeatherDialog();
   $('#mapEnemies').onclick = () => mapEnemiesDialog(id).catch(e => toast(e.message, true));
   $('#mapResize').onclick = () => mapResizeDialog();
@@ -936,12 +943,14 @@ function drawLightPalette(pal) {
       ${selected.target === 'tile' ? `
         <label for="lightLayer">所属图层</label><select id="lightLayer">${[0, 1, 2, 3, 4].map(n => `<option value="${n}" ${selected.layer === n ? 'selected' : ''}>${n ? esc(FX.layerLabel(n, ME.layerNames)) : '独立显示'}</option>`).join('')}</select>
         <label class="light-check"><input id="lightInteract" type="checkbox" ${selected.interact ? 'checked' : ''}> 靠近后按确定键切换</label>` : ''}
-      <label class="light-check"><input id="lightEnabled" type="checkbox" ${selected.enabled ? 'checked' : ''}> ${selected.role === 'indoor' ? '入夜默认开着（如有人自习）' : '进图默认亮起'}</label>
+      <label class="light-check"><input id="lightEnabled" type="checkbox" ${selected.enabled ? 'checked' : ''}> ${selected.role === 'indoor' ? '默认开灯（受世界时间设置影响）' : '进图默认亮起'}</label>
       <button type="button" class="quiet small light-check" id="removeMapLight">移除光源</button>
     </div>` : ''}
-    <div class="dim">白天由「窗格透光」室外自然光主导；入夜后按开关或用 <code>#光源 室内 开</code> 点亮「室内照明」，光源即从室外切换为室内；22:00 宵禁自动断电转为手电。</div>
+    <button type="button" class="small" id="mapWorldClock">世界时间与昼夜设置</button>
+    <div class="dim">用 <code>#光源 室内 开</code> 或 <code>#光源 室内 关</code> 控制室内灯。停电时段由世界时间决定。</div>
   </div>`;
   const dlSel = $('#mapDaylight', pal);
+  $('#mapWorldClock', pal).onclick = () => worldClockDialog().catch(e => toast(e.message, true));
   if (dlSel) dlSel.onchange = () => editMapDaylight(dlSel.value);
   const add = $('#addPlayerLight', pal);
   if (add) add.onclick = () => selectMapLight('player');

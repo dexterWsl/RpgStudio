@@ -257,6 +257,7 @@ async function mountMapPicker(box, mapId, onPick, initial) {
   cv.onmouseleave = () => { hov = null; paint(); };
   cv.onclick = e => { const c = at(e); if (!c) return; cur = c; paint(); onPick(c, false); };
   cv.ondblclick = e => { const c = at(e); if (!c) return; cur = c; paint(); onPick(c, true); };
+  return { cellSize: C, tiles };
 }
 
 // 传送：挑地图（默认就是这张图），直接在地图上点要去的格子 → { id, name, x, y }

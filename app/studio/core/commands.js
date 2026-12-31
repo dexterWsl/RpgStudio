@@ -38,6 +38,7 @@ const choicecond = require('./choicecond.js');
 const { immunitySteps } = require('./encounter-commands.js');
 const { readShop } = require('./shop.js');
 const stage = require('./stage.js');
+const minigame = require('./minigame-commands.js');
 const { variableInput } = require('./popup.js');
 const { readLayerNames } = require('./map-effects.js');
 const { isSettlement } = require('./settlements.js');
@@ -136,10 +137,12 @@ function createDescriber(project, opts = {}) {
     const one = t => {
       let x = String(t).trim();
       for (let k = 0; k < 3 && /^\([\s\S]*\)$/.test(x); k++) x = x.slice(1, -1).trim();
-      let m = /^\$gameVariables\.value\((\d+)\)\s*(===|!==|==|!=|>=|<=|>|<)\s*(-?\d+)$/.exec(x);
+      const mini = minigame.parseQueryScript(x);
+      if (mini) return mini;
+      let m = /^\$gameVariables\.value\((\d+)\)\s*(===|!==|==|!=|>=|<=|>|<)\s*(?:(-?\d+)|\$gameVariables\.value\((\d+)\))$/.exec(x);
       if (m) {
         const op = { '===': 0, '==': 0, '=': 0, '!==': 5, '!=': 5, '>=': 1, '<=': 2, '>': 3, '<': 4 }[m[2]];
-        return op == null ? null : { kind: 'var', id: Number(m[1]), op, val: Number(m[3]) };
+        return op == null ? null : { kind: 'var', id: Number(m[1]), op, val: Number(m[3] || m[4]), ...(m[4] && { rhsVar: true }) };
       }
       m = /^!\s*\$gameSwitches\.value\((\d+)\)$/.exec(x);
       if (m) return { kind: 'switch', id: Number(m[1]), on: false };
@@ -154,9 +157,11 @@ function createDescriber(project, opts = {}) {
     return groups;
   }
   const CMP_SRC = ['=', '>=', '<=', '>', '<', '!='];
-  const condTermText = (t, display) => t.kind === 'switch'
-    ? (display ? `${L('switch', t.id)} 为${t.on ? '开' : '关'}` : `开关 ${t.id} ${t.on ? '开' : '关'}`)
-    : (display ? `${L('var', t.id)} ${CMP[t.op] || '?'} ${t.val}` : `变量 ${t.id} ${CMP_SRC[t.op] || '='} ${t.val}`);
+  const condTermText = (t, display) => t.kind === 'mini'
+    ? (display ? (t.display || t.text) : t.text)
+    : t.kind === 'switch'
+      ? (display ? `${L('switch', t.id)} 为${t.on ? '开' : '关'}` : `开关 ${t.id} ${t.on ? '开' : '关'}`)
+      : (display ? `${L('var', t.id)} ${CMP[t.op] || '?'} ${t.rhsVar ? L('var', t.val) : t.val}` : `变量 ${t.id} ${CMP_SRC[t.op] || '='} ${t.rhsVar ? '变量 ' : ''}${t.val}`);
   const condGroupsText = (groups, display) => groups
     .map(g => g.map(t => condTermText(t, display)).join(' 并且 ')).join(' 或者 ');
 
@@ -165,6 +170,7 @@ function createDescriber(project, opts = {}) {
     p = p || [];
     if (p[0] === 0) return `开关 ${p[1]} ${p[2] === 0 ? '开' : '关'}`;
     if (p[0] === 1 && p[2] === 0) return gameCondition(p) || questCondition(p, false) || `变量 ${p[1]} ${CMP_SRC[p[4]] || '='} ${p[3]}`;
+    if (p[0] === 1 && p[2] === 1) return `变量 ${p[1]} ${CMP_SRC[p[4]] || '='} 变量 ${p[3]}`;
     if (p[0] === 12) { const g = parseCondScript(p[1]); return g ? condGroupsText(g, false) : ''; }
     return '';
   }
@@ -176,6 +182,8 @@ function createDescriber(project, opts = {}) {
       const name = quests.find(q => q.id === task.id)?.name || String(task.id);
       return `${task.action}任务「${name}」${task.step ? ' · 第 ' + task.step + ' 步' : ''}`;
     }
+    const mg = minigame.describeCommand(c);
+    if (mg) return mg;
     if (isClearAll(c)) return '关闭全部剧情图片';
     switch (c.code) {
       case 0: return '结束';

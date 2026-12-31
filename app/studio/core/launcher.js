@@ -58,9 +58,10 @@ function sendLocal(res, out) {
   res.end(JSON.stringify(payload === undefined ? null : payload));
 }
 function serveLocalApi(req, res, action, query) {
+  const settingsFile = path.join(ROOT, 'save', 'rpgstudio.json');
   if (!localApi) { sendLocal(res, { status: 404, body: { ok: false, error: '这个工程没有提供本地接口' } }); return; }
   if (req.method === 'GET') {
-    Promise.resolve().then(() => localApi(action, { method: 'GET', query, gameRoot: ROOT })).then(out => sendLocal(res, out)).catch(e => sendLocal(res, { status: 400, body: { ok: false, error: e.message } }));
+    Promise.resolve().then(() => localApi(action, { method: 'GET', query, gameRoot: ROOT, settingsFile })).then(out => sendLocal(res, out)).catch(e => sendLocal(res, { status: 400, body: { ok: false, error: e.message } }));
     return;
   }
   if (req.method === 'POST') {
@@ -69,7 +70,7 @@ function serveLocalApi(req, res, action, query) {
     req.on('end', () => {
       let body = {};
       try { body = raw ? JSON.parse(raw) : {}; } catch (e) { sendLocal(res, { status: 400, body: { ok: false, error: '请求内容不是 JSON：' + e.message } }); return; }
-      Promise.resolve().then(() => localApi(action, { method: 'POST', query, body, gameRoot: ROOT })).then(out => sendLocal(res, out)).catch(e => sendLocal(res, { status: 400, body: { ok: false, error: e.message } }));
+      Promise.resolve().then(() => localApi(action, { method: 'POST', query, body, gameRoot: ROOT, settingsFile })).then(out => sendLocal(res, out)).catch(e => sendLocal(res, { status: 400, body: { ok: false, error: e.message } }));
     });
     return;
   }

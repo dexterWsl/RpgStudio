@@ -965,6 +965,16 @@ dialog.dlg-impact{width:min(720px,calc(100vw - 24px))}
 /* 设置弹窗 */
 .progset>*{flex-shrink:0}
 .progset .seg{flex-wrap:wrap;align-self:flex-start}
+.progpage>.meta{align-items:center}
+.ps-suggestions{display:flex;flex-wrap:wrap;gap:6px}
+.ps-picker{border:1px solid var(--line);border-radius:8px;padding:10px}
+.ps-picker summary{cursor:pointer;font-weight:600}
+#psFind{margin:8px 0;width:100%}
+#psChoices{max-height:min(28vh,260px);overflow:auto}
+.ps-choice{display:flex;gap:6px;align-items:center;padding:7px 2px;border-bottom:1px solid var(--line2)}
+.ps-choice>div{flex:1;min-width:0;overflow-wrap:anywhere}
+.ps-choice small{display:block;color:var(--ink2);margin-top:2px}
+.ps-choice button[aria-pressed=true]{background:var(--acc);color:var(--bg)}
 .pslist{display:flex;flex-direction:column;gap:6px;margin:6px 0}
 .pslist:empty{display:none}
 .psrow{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr) auto;gap:6px;align-items:center}

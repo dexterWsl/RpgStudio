@@ -237,11 +237,7 @@ const used = system => !!system?.[KEY] && needsPlugin(readConfig(system));
 
 function activate(ctx, system) {
   if (!system) return;
-  try {
-    ensureRuntimePlugin(ctx, { ENTRY, SOURCE });
-  } catch {
-    // 兼容仅含 data/ 目录的轻量测试工程（无 js/plugins.js 时仅写 System.json，不阻断编辑）
-  }
+  ensureRuntimePlugin(ctx, { ENTRY, SOURCE });
 }
 
 // =====================================================================
@@ -342,6 +338,7 @@ function writeTerms(system, patch) {
 
 module.exports = {
   ENTRY,
+  PLUGIN_FILE: 'js/plugins/' + ENTRY.name + '.js',
   SOURCE,
   KEY,
   CURSOR_PRESETS,

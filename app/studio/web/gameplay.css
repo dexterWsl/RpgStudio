@@ -22,6 +22,19 @@
 .quest-lines code { padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; }
 .quest-steps { display: grid; gap: 8px; padding-left: 2em; margin: 0; }
 .quest-steps input { flex: 1; min-width: 0; }
+.wt-route .mpkstack { flex: none; }
+.wt-route .mpkwrap { justify-content: safe center; max-height: 45vh; }
+.wt-markers { pointer-events: none; position: absolute; inset: 0; }
+.wt-markers span { position: absolute; transform: translate(-50%, -50%); color: white; background: #165891; border: 1px solid #c2eeff; border-radius: 50%; padding: 0 4px; font-size: 12px; font-weight: bold; }
+.wt-editor fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+.wt-editor details { margin-top: 12px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; }
+.wt-editor summary { cursor: pointer; font-weight: 600; }
+.wt-editor details[open] summary { margin-bottom: 12px; }
+.wt-editor .wt-check { display: flex; align-items: center; gap: 8px; margin: 12px 0; }
+.wt-editor [hidden] { display: none; }
+.wt-period { display: grid; grid-template-columns: auto minmax(80px,1fr) minmax(110px,1.25fr) auto; gap: 8px; margin-bottom: 8px; }
+.wt-period > * { min-width: 0; }
+@media (max-width: 600px) { .wt-period { grid-template-columns: 1fr 1fr; } }
 .npc-schedule { display: grid; gap: 12px; }
 .schedule-slot { display: grid; gap: 8px; border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
 .schedule-slot > button { justify-self: end; }

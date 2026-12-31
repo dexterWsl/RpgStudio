@@ -264,12 +264,27 @@
       [1440, [10, 12, 36, 0.64], [58, 42, 118, 0.14]],
     ],
   };
-  function lightPhaseOf(minute) {
+  const lightingRules = () => typeof $dataSystem === 'undefined' ? undefined : $dataSystem?.rpgStudioWorldTime?.rules?.lighting;
+  // 把自定义日出、黄昏、入夜映射到同一条光照曲线，窗光、灯和投影共用。
+  function solarMinute(minute, rules = lightingRules()) {
     const m = ((Number(minute) || 0) % 1440 + 1440) % 1440;
-    if (m >= 1320 || m < 360) return 'curfew';
-    if (m < 1020) return 'day';
-    if (m < 1100) return 'dusk';
-    return 'night';
+    if (!rules) return m;
+    const { dawn = 360, dusk = 1020, night = 1100 } = rules;
+    if (!(0 < dawn && dawn < dusk && dusk < night && night < 1440)) return m;
+    if (m < dawn) return m * 360 / dawn;
+    if (m < dusk) return 360 + (m - dawn) * 660 / (dusk - dawn);
+    if (m < night) return 1020 + (m - dusk) * 80 / (night - dusk);
+    return 1100 + (m - night) * 340 / (1440 - night);
+  }
+  function lightPhaseOf(minute, rules = lightingRules()) {
+    const m = ((Number(minute) || 0) % 1440 + 1440) % 1440;
+    if (rules?.blackout) {
+      const { from, to } = rules;
+      if (from < to ? m >= from && m < to : from > to && (m >= from || m < to)) return 'curfew';
+    }
+    const sun = solarMinute(m, rules);
+    if (sun < 360 || sun >= 1100) return 'night';
+    return sun < 1020 ? 'day' : 'dusk';
   }
   function currentWorldDay() {
     if ($gameSystem?._rpgStudioClock && typeof $gameSystem._rpgStudioClock.minutes === 'number') {
@@ -301,35 +316,41 @@
       osc.stop(now + 0.06);
     } catch { }
   }
-  function resolveRoomLightsOn(mapId, lights, minute, day) {
-    const indoorLights = (lights || []).filter(l => l.role === 'indoor');
-    if (!indoorLights.length) return false;
-    const phase = lightPhaseOf(minute);
-    // 深夜宵禁（22:00 ~ 05:59）：教学楼照明总闸自动切断
+  function roomLightDefault(mapId, phase, day, rules) {
     if (phase === 'curfew') return false;
     const group = phase === 'day' ? 'day' : 'evening';
     const rec = typeof $gameSystem !== 'undefined' && $gameSystem?._rpgStudioRoomLights?.[mapId];
-    if (rec && rec.day === day && rec.group === group) return Boolean(rec.on);
-    // 默认策略：白天/黄昏靠室外自然光不亮室内主灯；入夜后按地图室内灯的默认设置（如有人夜读的图书馆默认开，无人教室默认关）
-    if (phase === 'night') return indoorLights.some(l => l.enabled);
-    return false;
+    if (rec && (!rules?.nightOnly || (rec.day === day && rec.group === group))) return Boolean(rec.on);
+    // 无总开关设置时，每盏灯保留自己的默认值。
+    return rules?.nightOnly && phase !== 'night' ? false : null;
   }
-  function computeLightingStatus(daylight, lights, minute, mapId, day) {
-    const phase = lightPhaseOf(minute);
+  function indoorActive(light, room, states) {
+    return room !== false && (states[lightKey(light)] ?? room ?? light.enabled);
+  }
+  function resolveRoomLightsOn(mapId, lights, minute, day, rules = lightingRules()) {
+    const room = roomLightDefault(mapId, lightPhaseOf(minute, rules), day, rules);
+    const map = typeof $gameMap === 'undefined' ? null : $gameMap;
+    const states = map?._rsLightStates?.[mapId] || {};
+    const hidden = map?._rsHiddenLayers?.[mapId] || 0;
+    return (lights || []).some(l => l.role === 'indoor' && !(l.layer && (hidden & (1 << (l.layer - 1)))) && indoorActive(l, room, states));
+  }
+  function computeLightingStatus(daylight, lights, minute, mapId, day, rules = lightingRules()) {
+    const phase = lightPhaseOf(minute, rules);
     const hasIndoor = (lights || []).some(l => l.role === 'indoor');
     const hasWindow = (lights || []).some(l => l.mode === 'window');
-    const roomLightsOn = resolveRoomLightsOn(mapId, lights, minute, day);
+    const roomLightsOn = resolveRoomLightsOn(mapId, lights, minute, day, rules);
     const curfew = phase === 'curfew';
     let source = 'outdoor';
     let label = '室外日光';
     let icon = '☀';
+    const emergency = curfew && lights?.find(l => l.target === 'player' && l.role === 'emergency' && l.enabled);
     if (daylight === 'night') {
       const nightLabel = (typeof $dataSystem !== 'undefined') ? $dataSystem?.rpgStudioMapEffects?.lightLabels?.night : '';
       source = 'moonlight'; label = (typeof nightLabel === 'string' && nightLabel.trim()) ? nightLabel.trim() : '夜晚'; icon = '☾';
     } else if (daylight === 'outdoor') {
       const hasNightLamp = (lights || []).some(l => l.target === 'tile' && l.schedule === 'night');
       if (curfew) {
-        source = 'flashlight'; label = hasNightLamp ? '深夜街灯 · 手电' : '深夜月色 · 手电'; icon = '🔦';
+        source = emergency ? 'flashlight' : 'moonlight'; label = emergency ? '应急照明' : '室外月光'; icon = emergency ? '🔦' : '🌙';
       } else if (phase === 'night') {
         source = hasNightLamp ? 'indoor' : 'moonlight';
         label = hasNightLamp ? '街灯夜色' : '户外月色';
@@ -340,7 +361,7 @@
         source = 'outdoor'; label = '户外晴空'; icon = '☀';
       }
     } else if (curfew) {
-      source = 'flashlight'; label = '宵禁断电 · 手电'; icon = '🔦';
+      source = emergency ? 'flashlight' : 'moonlight'; label = rules?.label || (emergency ? '断电 · 应急照明' : '室内断电'); icon = emergency ? '🔦' : '🌙';
     } else if (roomLightsOn) {
       source = 'indoor';
       label = phase === 'dusk' ? '室内亮灯（黄昏）' : phase === 'day' ? '室内开灯' : '室内照明已开';
@@ -359,7 +380,7 @@
   function daylightProfile(mode, minute) {
     const curve = DAYLIGHT_CURVES[mode];
     if (!curve) return null;
-    const m = ((Number(minute) || 0) % 1440 + 1440) % 1440;
+    const m = solarMinute(minute);
     let prev = curve[0], next = curve[curve.length - 1];
     for (let i = 0; i < curve.length - 1; i++) {
       if (m >= curve[i][0] && m <= curve[i + 1][0]) { prev = curve[i]; next = curve[i + 1]; break; }
@@ -380,7 +401,7 @@
   }
   function lightTimeFactor(schedule, minute) {
     if (!schedule || schedule === 'always') return 1;
-    const m = ((Number(minute) || 0) % 1440 + 1440) % 1440;
+    const m = solarMinute(minute);
     if (schedule === 'day') {
       if (m < 360 || m >= 1120) return 0;
       if (m < 450) return ramp(m, 360, 450);
@@ -403,7 +424,7 @@
   }
   // 窗格透光实时动力学：按世界时刻自动计算太阳/月亮的色温、斜射偏转、伸展长度与透光强度
   function windowSunState(minute) {
-    const m = ((Number(minute) || 0) % 1440 + 1440) % 1440;
+    const m = solarMinute(minute);
     // 夜间月光（18:20 ~ 05:30）：清冷幽蓝的室外月光
     if (m >= 1100 || m < 330) {
       return { color: '#a8d2ff', intensity: 0.74, stretch: 1.08, skew: -0.14, isMoon: true };
@@ -600,12 +621,13 @@
     const states = $gameMap._rsLightStates?.[mapId] || {};
     const ranges = $gameMap._rsLightRanges?.[mapId] || {};
     const needClock = daylight !== 'off' || lights.some(l => l.schedule || l.mode === 'window' || l.role === 'indoor' || l.role === 'emergency');
-    const minute = needClock ? Math.floor(currentWorldMinute() / 2) * 2 : -1;
+    const minute = needClock ? currentWorldMinute() : -1;
     const day = needClock ? currentWorldDay() : 1;
     const effMinute = minute < 0 ? 720 : minute;
     const profile = daylight !== 'off' ? daylightProfile(daylight, effMinute) : null;
     const sunState = windowSunState(effMinute);
     const status = computeLightingStatus(daylight, lights, effMinute, mapId, day);
+    const room = roomLightDefault(mapId, status.phase, day, lightingRules());
     const needEmergency = status.curfew || (!status.roomLightsOn && (status.phase === 'night' || daylight === 'dim'));
     const anyOn = status.roomLightsOn || lights.some(light => (states[lightKey(light)] ?? light.enabled) && !(light.layer && (hidden & (1 << (light.layer - 1)))));
     if (!profile && !anyOn && !lights.some(light => light.enabled || light.role === 'emergency')) {
@@ -620,8 +642,8 @@
       const id = lightKey(light);
       if (light.layer && (hidden & (1 << (light.layer - 1)))) continue;
       let active = false;
-      if (light.role === 'indoor') active = status.roomLightsOn && states[id] !== false;
-      else if (light.role === 'emergency') active = states[id] !== false && needEmergency;
+      if (light.role === 'indoor') active = indoorActive(light, room, states);
+      else if (light.role === 'emergency') active = (states[id] ?? light.enabled) && needEmergency;
       else active = Boolean(states[id] ?? light.enabled) && lightTimeFactor(light.schedule, effMinute) > 0.01;
       if (!active) continue;
       if (light.target === 'player') playerLightActive = true;
@@ -709,14 +731,17 @@
       let effectiveAngle = ranges[id]?.angle ?? light.angle ?? LIGHT_DEFAULT_ANGLE;
       let factor = 1;
       if (light.role === 'indoor') {
-        if (!status.roomLightsOn || states[id] === false) continue;
+        if (!indoorActive(light, room, states)) continue;
         factor = status.phase === 'day' ? 0.45 : status.phase === 'dusk' ? 0.85 : 1;
       } else if (light.role === 'emergency') {
-        if (states[id] === false || !needEmergency) continue;
-        if (light.target === 'player' && status.curfew) {
+        if (!(states[id] ?? light.enabled) || !needEmergency) continue;
+        if (light.target === 'player' && status.curfew && lightingRules()?.flashlight) {
           effectiveMode = 'flashlight';
-          effectiveRadius = Math.max(effectiveRadius, 6.5);
-          effectiveAngle = 58;
+          const preset = lightingRules().flashlight;
+          if (!ranges[id] && validLightRange(preset.radius, preset.angle)) {
+            effectiveRadius = preset.radius;
+            effectiveAngle = preset.angle;
+          }
         }
         factor = status.curfew ? 1 : 0.82;
       } else {
@@ -859,26 +884,29 @@
     const indoorLamps = lights.filter(l => l.role === 'indoor' && l.target === 'tile');
     const streetLamps = lights.filter(l => l.target === 'tile' && l.mode !== 'window' && l.schedule === 'night');
 
-    // 1. 深夜 22:00 宵禁手电模式：手电筒光束照到的 NPC 身后拉出电影级背影长影！
+    // 断电期间只在实际手电光束范围内投影。
     if (status.curfew) {
-      if (ch !== $gamePlayer) {
+      const lamp = lights.find(l => l.target === 'player' && l.role === 'emergency');
+      const preset = lightingRules()?.flashlight;
+      const range = $gameMap._rsLightRanges?.[$gameMap.mapId()]?.player || preset || lamp;
+      if (lamp && (preset || lamp.mode === 'flashlight') && ch !== $gamePlayer) {
         const dx = gx - screenX, dy = gy - screenY;
         const dist = Math.hypot(dx, dy);
-        if (dist > 10 && dist < tileW * 6.8) {
+        if (dist > 10 && dist < tileW * range.radius) {
           const beamAng = LIGHT_ANGLES[facing] || 0;
           const charAng = Math.atan2(dy, dx);
           let diff = charAng - beamAng;
           while (diff > Math.PI) diff -= Math.PI * 2;
           while (diff < -Math.PI) diff += Math.PI * 2;
-          if (Math.abs(diff) < 0.65) {
-            const k = Math.max(0.45, 1 - dist / (tileW * 7.2));
+          if (Math.abs(diff) < (range.angle || LIGHT_DEFAULT_ANGLE) * Math.PI / 360) {
+            const k = Math.max(0.45, 1 - dist / (tileW * range.radius));
             const len = 46 + 28 * k;
             const nx = dx / dist, ny = dy / dist;
             return { vx: nx * len, vy: ny * len * 0.78, castAlpha: 0.48 * k + 0.18, contactAlpha: 0.48, color: '6,10,24' };
           }
         }
       }
-      // 宵禁下未被手电直射的人物（含主角）：借微弱窗外冷月投出清晰淡月影
+      // 未被手电直射的人物（含主角）：借微弱窗外冷月投出清晰淡月影
       if (windows.length) {
         const ang = LIGHT_ANGLES[windows[0].direction] || 0;
         const dx = Math.cos(ang) - Math.sin(ang) * sunState.skew;
@@ -956,7 +984,7 @@
         return { vx: -18, vy: -24, castAlpha: 0.30, contactAlpha: 0.38, color: '8,14,34' };
       }
       // 白天/黄昏太阳东升西落轨迹（上午偏西、正午偏北短影、下午偏东、黄昏修长暖棕斜阳影！）
-      const m = ((Number(minute) || 720) % 1440 + 1440) % 1440;
+      const m = solarMinute(minute);
       const dayT = Math.max(0, Math.min(1, (m - 390) / (1080 - 390))); // 06:30 -> 18:00
       const sunDx = (dayT - 0.45) * 2.2; // 上午负（影向西），下午/黄昏正（影向东）
       const sunDy = -0.78;
@@ -1010,10 +1038,15 @@
     if (!tilemap || !Array.isArray(charSprites)) return;
     const w = Graphics.width, h = Graphics.height;
     const tileW = $gameMap.tileWidth(), tileH = $gameMap.tileHeight();
-    const lights = spriteset._studioLights || readLights($dataMap);
+    const id = $gameMap.mapId(), hidden = $gameMap._rsHiddenLayers?.[id] || 0;
+    const states = $gameMap._rsLightStates?.[id] || {};
     const daylight = spriteset._studioDaylight || readDaylight($dataMap);
-    const minute = Math.floor(currentWorldMinute() / 2) * 2;
+    const minute = currentWorldMinute();
     const day = currentWorldDay();
+    const room = roomLightDefault(id, lightPhaseOf(minute), day, lightingRules());
+    const lights = (spriteset._studioLights || readLights($dataMap)).filter(l =>
+      !(l.layer && (hidden & (1 << (l.layer - 1)))) &&
+      (l.role === 'indoor' ? indoorActive(l, room, states) : (states[lightKey(l)] ?? l.enabled)));
     const status = computeLightingStatus(daylight, lights, minute, $gameMap.mapId(), day);
     const sunState = windowSunState(minute);
     const screenX = $gamePlayer.screenX(), screenY = $gamePlayer.screenY() - tileH / 2;
@@ -1525,7 +1558,8 @@
     };
     Game_Map.prototype.rpgStudioSetLight = function(key, enabled) {
       if (key === 'room') return this.rpgStudioSetRoomLights(enabled, false).ok;
-      if (!readLights($dataMap).some(light => lightKey(light) === key)) return false;
+      const light = readLights($dataMap).find(l => lightKey(l) === key);
+      if (!light || (enabled && light.role === 'indoor' && lightPhaseOf(currentWorldMinute()) === 'curfew')) return false;
       this._rsLightStates ||= {};
       this._rsLightStates[this.mapId()] ||= {};
       this._rsLightStates[this.mapId()][key] = enabled;
@@ -1549,7 +1583,10 @@
         !(light.layer && (hidden & (1 << (light.layer - 1)))) && ((light.x === x && light.y === y) || this.pos(light.x, light.y)));
       if (!light) return false;
       const key = lightKey(light);
-      const enabled = $gameMap._rsLightStates?.[$gameMap.mapId()]?.[key] ?? light.enabled;
+      const states = $gameMap._rsLightStates?.[$gameMap.mapId()] || {};
+      const enabled = light.role === 'indoor' ? indoorActive(light,
+        roomLightDefault($gameMap.mapId(), lightPhaseOf(currentWorldMinute()), currentWorldDay(), lightingRules()), states)
+        : states[key] ?? light.enabled;
       return $gameMap.rpgStudioSetLight(key, !enabled);
     };
     const checkPassage = Game_Map.prototype.checkPassage;

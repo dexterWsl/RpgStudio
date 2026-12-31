@@ -10,7 +10,7 @@
 //   T.xref / people / gallery / progress / scenes / validator   各功能的计算
 //   T.pics       剧情图片的编号规则（profile 给的）；T.prof 当前配置；T.nameBox 有没有名字框（MZ 有）
 //
-// 写盘以后（afterWrite）：存的剧情里用到了演出插件（#飘字 #动作 #扮演、带人的 #传送、选项条件），
+// 写盘准备阶段（prepare）：存的剧情里用到了演出插件（#飘字 #动作 #扮演、带人的 #传送、选项条件），
 // 游戏里还没有就装上、旧了就更新（core/stage.js）
 const { createDescriber } = require('./commands.js');
 const { createScript } = require('./script.js');
@@ -130,17 +130,14 @@ function createTools(o) {
   const gallery = createGallery(project, xref, { pictures: o.picOptions });
   const progress = createProgress(project, xref, { saved: () => o.settings().progress || null, profile: o.profile, where });
   const validator = createValidator(project);
-  const afterWrite = files => {
-    try {
-      if (!o.workDataDir?.() && eventLists(files, project.read).some(({ list }) => stagePlugin.wants(list))) stagePlugin.ensure(project.gameRoot());
-    } catch (e) { console.error('[studio] 演出插件：' + e.message); }
-    if (o.onWrite) o.onWrite(files);
-  };
   const prepare = (files, docs, include) => {
     const lists = eventLists(files, f => docs[f]);
     if (lists.some(row => pageConditions.extraOf(row.conditions).length)) pageConditions.activate(o, include('System.json'));
     if (lists.some(({ list }) => list?.some(c => layeredCues.read(c) || c.code === 231 && layered.readPicture(c.parameters[1])))) layered.ensure(o);
-    if (o.workDataDir?.() && lists.some(({ list }) => stagePlugin.wants(list))) include('System.json')[stagePlugin.KEY] = true;
+    if (lists.some(({ list }) => stagePlugin.wants(list))) {
+      if (o.workDataDir?.()) include('System.json')[stagePlugin.KEY] = true;
+      else stagePlugin.ensure(project.gameRoot(), o.backupsDir?.());
+    }
     if (!o.workDataDir?.() && lists.some(({ list }) => list?.some(c => ['light', 'lightRange'].includes(stagePlugin.parseCmd(c)?.cmd)))) {
       mapEffects.ensure(project.gameRoot(), o.backupsDir?.());
     }
@@ -157,7 +154,7 @@ function createTools(o) {
       shop.activate(o, include('System.json'));
     }
   };
-  const store = createStore(project, { backupsDir: o.backupsDir, onWrite: afterWrite, prepare });
+  const store = createStore(project, { backupsDir: o.backupsDir, onWrite: o.onWrite, prepare });
   const scenes = createScenes(project, xref, { where, progress });
   const player = createPlayer(project, describer);
   return { prof, pics, nameBox, describer, script, merger, xref, validator, store, people, gallery, progress, scenes, player };

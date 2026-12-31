@@ -4,7 +4,7 @@
 //   只是看法：不改游戏数据。顶栏选了进度后，地图上那时不出现的事件变暗，事件页标出那时显示哪一页
 let PROG = null;   // GET progress：{ config, source, canConfigure, candidates, slotCandidates, chainCandidates, switches }
 const PTYPE = { day: '按天', chapter: '按章节', switches: '按开关链', map: '按地图' };
-const PSOURCE = { saved: '自己设的', profile: '游戏配置给的', detected: '自动认出来的' };
+const PSOURCE = { saved: '手动设置', profile: '工程预设', detected: '自动识别' };
 
 async function loadProgress(force) {
   if (!PROG || force) { try { PROG = await api('progress'); } catch { PROG = null; } }
@@ -184,13 +184,16 @@ async function viewProgress(main, key) {
       ${!listMode && S.maps.length ? '<button type="button" class="small" id="progPlace">放入已有场景</button>' : ''}
       ${noAxis ? '' : `<div class="seg" id="progView"><button data-pv="map" class="${listMode ? '' : 'on'}">地图</button><button data-pv="list" class="${listMode ? 'on' : ''}">列表</button></div>`}
       <button class="small" id="progSet">${can ? '设置' : '看设置'}</button></div>
-    <div class="meta"><span>${desc}</span>${tl && tl.advances.length ? `<span>${tl.advances.length} 处用加减推进</span>` : ''}</div>
+    <div class="meta"><span>${desc}</span>
+      ${can && tkey === 'main' ? `<button type="button" class="small" id="progChoose">${PROG.source === 'saved' ? '更换主线' : '手动选择主线'}</button>` : ''}
+      ${tl && tl.advances.length ? `<span>${tl.advances.length} 处用加减推进</span>` : ''}</div>
     ${listMode && tabs.length > 1 ? `<div class="pagetabs" role="tablist">${tabs.map(t => `<button role="tab" data-tk="${esc(t.key)}" class="${t.key === tkey ? 'on' : ''}">${esc(t.label)}${t.key === 'main' ? `<small>${PTYPE[m.type]}</small>` : ''}</button>`).join('')}</div>` : ''}
     <div id="tlBody"></div>
   </div>`;
   $$('[data-tk]', main).forEach(b => b.onclick = () => { location.hash = '#/progress/' + (b.dataset.tk === 'main' ? 'list' : b.dataset.tk); });
   $$('[data-pv]', main).forEach(b => b.onclick = () => { location.hash = b.dataset.pv === 'list' ? '#/progress/list' : '#/progress'; });
   $('#progSet').onclick = () => progressSettings();
+  if ($('#progChoose', main)) $('#progChoose', main).onclick = () => progressSettings(true);
   $('#progNew').onclick = () => sceneDialog({});
   const placeButton = $('#progPlace', main);
   if (placeButton) placeButton.onclick = async () => {
@@ -398,7 +401,7 @@ async function refreshWorkspace(remount, dayChanged) {
   if (PW.map && !shown.includes(PW.map)) shown.push(PW.map);
   $('#pwMaps').innerHTML = `${ax ? `<span class="dim pw-k">${esc(stageText())}有剧情的地图</span>` : ''}
     ${shown.map(id => chip(id, counts.get(id))).join('') || (ax ? '<span class="faint">这一天地图上没有新的剧情</span>' : '')}
-    <select id="pwAll" aria-label="换一张地图"><option value="">其它地图…</option>${S.maps.map(x => `<option value="${x.id}">${x.id} ${esc(x.name)}${counts.get(x.id) ? '（' + counts.get(x.id) + '）' : ''}</option>`).join('')}</select>
+    <select id="pwAll" aria-label="切换地图"><option value="">切换地图…</option>${S.maps.map(x => `<option value="${x.id}">${x.id} ${esc(x.name)}${counts.get(x.id) ? '（' + counts.get(x.id) + '）' : ''}</option>`).join('')}</select>
     ${ax ? `<button type="button" id="pwOrderBtn" class="small pw-orderbtn ${PW.orderOpen ? 'on' : ''}">${esc(stageText())}的事件顺序${order && order.entries.length ? `<span class="pw-n">${order.entries.length}</span>` : ''}</button>` : ''}`;
   if ($('#pwOrderBtn')) $('#pwOrderBtn').onclick = () => { PW.orderOpen = !PW.orderOpen; try { localStorage.setItem('studio.pworder', PW.orderOpen ? '1' : '0'); } catch { } PW.sel = null; if (ME && ME.embed) { ME.embed.selected = null; layoutEvents(); } $('#pwOrderBtn').classList.toggle('on', PW.orderOpen); drawSide(); drawOffMap(); };
   $$('[data-pmap]').forEach(b => b.onclick = () => pickWorkspaceMap(Number(b.dataset.pmap)));
@@ -612,23 +615,28 @@ function timelineHtml(tl, m) {
 }
 
 // ---------- 设置弹窗 ----------
-async function progressSettings() {
+async function progressSettings(chooseMain = false) {
   const P = await loadProgress(true);
   if (!P) return;
   const can = P.canConfigure;
   const [vr, sw] = await Promise.all([lookup('var'), lookup('switch')]);
   const cur = JSON.parse(JSON.stringify(P.config));
   const st = { type: cur.main.type, var: cur.main.var || (P.candidates[0] && P.candidates[0].var) || 0, segs: cur.main.segs || [], slots: cur.main.slots || [], chain: cur.main.chain || [], tracks: cur.tracks };
-  if (st.type !== 'day' && !st.slots.length) st.slots = P.slotCandidates.slice(0, 4).map(s => ({ switch: s.switch, label: s.name }));
   if (!st.chain.length) st.chain = P.chainCandidates.map(c => ({ switch: c.switch, label: c.name }));
   const candIds = new Set(P.candidates.map(c => c.var));
   const varOpts = sel => `${P.candidates.length ? `<optgroup label="看起来像进度的">${P.candidates.map(c => `<option value="${c.var}" ${Number(sel) === c.var ? 'selected' : ''}>${c.var} ${esc(c.name)}（${c.min}~${c.max}）</option>`).join('')}</optgroup>` : ''}
     <optgroup label="全部变量">${vr.filter(r => !candIds.has(r.id)).map(r => `<option value="${r.id}" ${Number(sel) === r.id ? 'selected' : ''}>${r.id} ${esc(r.name || '')}</option>`).join('')}</optgroup>`;
   const swOpts = sel => options(sw, sel);
   const dis = can ? '' : 'disabled';
-  const r = await openDialog(`<header><h3>剧情进度怎么分</h3><button class="quiet small" data-x>关闭</button></header>
+  const r = await openDialog(`<header><h3>${chooseMain ? '选择主线进度' : '剧情进度怎么分'}</h3><button class="quiet small" data-x>关闭</button></header>
     <div class="dbody progset">
       <div class="fnote">只影响「剧情进度」页、顶栏的进度和地图亮暗，不改游戏数据。</div>
+      ${can ? `<details class="ps-picker" ${chooseMain ? 'open' : ''}>
+        <summary>选择主线变量</summary>
+        <input id="psFind" type="search" aria-label="搜索主线变量" placeholder="输入编号或名称，搜索全部变量">
+        <div id="psChoices"></div>
+        <p class="fnote">按天会逐日排列，按章节会根据变量取值分段。选好后可以在下方调整，保存后生效。</p>
+      </details>` : ''}
       <div class="csec"><span class="csec-t">主线</span><span class="faint">一次选一种</span></div>
       <div class="seg" id="psType">${Object.entries(PTYPE).map(([k, l]) => `<button type="button" data-pt="${k}" ${dis}>${l}</button>`).join('')}</div>
       <div class="fnote" id="psTypeNote"></div>
@@ -666,7 +674,9 @@ async function progressSettings() {
         } else {
           const day = st.type === 'day';
           box.innerHTML = `<div class="fgrid"><label for="psVar">${day ? '天数变量' : '进度变量'}</label><select id="psVar" ${dis}>${varOpts(st.var)}</select></div>
-            ${day ? `<div class="pssub">每天的时段 <span class="faint">（页条件里用来分白天 / 夜晚的开关，不分就空着）</span></div>
+            ${day ? `<div class="pssub">每天的时段 <span class="faint">只选真正控制时段的开关，不分时段就留空</span></div>
+              <div class="ps-suggestions">${P.slotCandidates.filter(c => !st.slots.some(s => s.switch === c.switch)).slice(0, 8).map(c =>
+                `<button type="button" data-ps-slot="${c.switch}" class="small" ${dis}>＋ ${esc(c.name)}</button>`).join('')}</div>
               <div class="pslist" id="psSlots">${st.slots.map(s => `<div class="psrow"><select aria-label="开关" ${dis}>${swOpts(s.switch)}</select><input value="${esc(s.label)}" placeholder="时段名字" maxlength="20" ${dis}>${rowDel}</div>`).join('')}</div>
               <button type="button" class="small" id="psAddSlot" ${dis}>＋ 加一个时段</button>` : ''}
             <details class="cmore" ${day ? '' : 'open'}><summary>${day ? '每一天的名字' : '怎么切段'}（${st.segs.length} 段）</summary>
@@ -674,15 +684,53 @@ async function progressSettings() {
               <div class="pslist" id="psSegs">${st.segs.map(s => `<div class="psrow seg2"><span class="faint">≥</span><input type="number" class="num" value="${s.from}" aria-label="从这个值起" ${dis}><input value="${esc(s.label)}" placeholder="这一段叫什么" maxlength="30" ${dis}>${rowDel}</div>`).join('')}</div>
               <button type="button" class="small" id="psAddSeg" ${dis}>＋ 加一段</button>
             </details>`;
-          $('#psVar', d).onchange = async () => { collect(); await resetSegs(); drawMain(); };
+          $('#psVar', d).onchange = e => selectMain(st.type, Number(e.target.value));
+          $$('[data-ps-slot]', d).forEach(b => b.onclick = () => {
+            collect();
+            const c = P.slotCandidates.find(x => x.switch === Number(b.dataset.psSlot));
+            if (c && !st.slots.some(s => s.switch === c.switch)) st.slots.push({ switch: c.switch, label: c.name });
+            drawMain();
+          });
           if ($('#psAddSlot', d)) $('#psAddSlot', d).onclick = () => { collect(); st.slots.push({ switch: 1, label: '' }); drawMain(); };
           $('#psAddSeg', d).onclick = () => { collect(); const last = st.segs[st.segs.length - 1]; st.segs.push({ from: last ? last.from + 1 : 0, label: '' }); drawMain(); $('#psSegs .psrow:last-child input:not([type=number])', d).focus(); };
         }
         bindDel(box);
       };
-      const resetSegs = async () => {
-        if (st.type !== 'day' && st.type !== 'chapter') return;
-        try { const x = await api(`progress/setup?type=${st.type}&var=${st.var}`); st.segs = x.main.segs; } catch (e) { err(e.message); }
+      // 切换变量只更新草稿。生成新分段完成前，不能把旧分段保存到新主线上。
+      const selectMain = async (type, id) => {
+        const previous = st.var;
+        collect();
+        st.var = previous;
+        err('');
+        const lock = [$('#psType', d), $('#psMain', d), $('.ps-picker', d), $('footer', d)];
+        lock.forEach(el => { if (el) el.inert = true; });
+        try {
+          if (type === 'day' || type === 'chapter') {
+            if (type !== st.type || id !== st.var) {
+              const x = await api(`progress/setup?type=${type}&var=${id}`);
+              st.segs = x.main.segs;
+            }
+            st.var = id;
+          }
+          st.type = type;
+          drawMain();
+          if ($('#psFind', d)) drawChoices();
+          return true;
+        } catch (e) { drawMain(); err(e.message); return false; }
+        finally { lock.forEach(el => { if (el) el.inert = false; }); }
+      };
+      const candidates = new Map(P.candidates.map((c, rank) => [c.var, { ...c, rank }]));
+      const drawChoices = () => {
+        const q = $('#psFind', d).value.trim().toLowerCase();
+        const rows = vr.filter(v => !q || (v.id + ' ' + v.name).toLowerCase().includes(q));
+        const priority = id => q && String(id) === q ? -2 : !q && id === st.var ? -1 : candidates.get(id)?.rank ?? candidates.size;
+        rows.sort((a, b) => priority(a.id) - priority(b.id));
+        $('#psChoices', d).innerHTML = rows.map(v => {
+          const c = candidates.get(v.id), on = v.id === st.var;
+          return `<div class="ps-choice"><div><b>${v.id} · ${esc(v.name || '未命名')}</b>${c ? `<small>取值 ${c.min}～${c.max} · ${c.pages} 个事件页用作条件</small>` : ''}</div>
+            ${['day','chapter'].map(t => `<button type="button" class="small" data-main-var="${v.id}" data-type="${t}" aria-pressed="${on && t === st.type}">${PTYPE[t]}</button>`).join('')}</div>`;
+        }).join('') || '<p class="fnote">没有匹配的变量</p>';
+        $('#psChoices', d).scrollTop = 0;
       };
       const drawTracks = () => {
         $('#psTracks', d).innerHTML = `<div class="pslist">${st.tracks.map(t => `<div class="psrow"><select aria-label="变量" ${dis}>${varOpts(t.var)}</select><input value="${esc(t.label)}" placeholder="支线名字" maxlength="30" ${dis}>${rowDel}</div>`).join('')}</div>
@@ -700,7 +748,11 @@ async function progressSettings() {
       // 每一行：「去掉」；换了开关 / 变量时，名字还是空的或者是原来那个的名字，就跟着换
       const optName = sel => (sel.selectedOptions[0] ? sel.selectedOptions[0].text : '').replace(/^\d+\s*/, '').replace(/（[^）]*）$/, '');
       const bindDel = box => {
-        $$('.psdel', box).forEach(b => b.onclick = () => { b.closest('.psrow').remove(); });
+        $$('.psdel', box).forEach(b => b.onclick = () => {
+          const slot = b.closest('#psSlots');
+          b.closest('.psrow').remove();
+          if (slot) { collect(); drawMain(); }
+        });
         $$('.psrow', box).forEach(r => {
           const sel = $('select', r), inp = $('input:not([type=number])', r);
           if (!sel || !inp || sel.id === 'psVar') return;
@@ -708,18 +760,35 @@ async function progressSettings() {
           sel.addEventListener('change', () => { if (!inp.value.trim() || inp.value.trim() === prev) inp.value = optName(sel); prev = optName(sel); });
         });
       };
-      $$('[data-pt]', d).forEach(b => b.onclick = async () => {
-        collect();
-        const t = b.dataset.pt;
-        if (t === st.type) return;
-        st.type = t;
-        if ((t === 'day' || t === 'chapter') && !st.var) st.var = (P.candidates[0] && P.candidates[0].var) || 1;
-        await resetSegs();
-        drawMain();
+      $$('[data-pt]', d).forEach(b => b.onclick = () => {
+        if (b.dataset.pt !== st.type) selectMain(b.dataset.pt, st.var || vr[0]?.id || 1);
       });
+      if (can) {
+        const find = $('#psFind', d);
+        find.oninput = drawChoices;
+        $('#psChoices', d).onclick = async event => {
+          const b = event.target.closest('[data-main-var]');
+          if (b && await selectMain(b.dataset.type, Number(b.dataset.mainVar))) {
+            $('.ps-picker', d).open = false;
+            $('#psVar', d).focus();
+          }
+        };
+        drawChoices();
+        if (chooseMain) find.focus();
+      }
       drawMain(); drawTracks();
       $$('[data-x]', d).forEach(b => b.onclick = () => done(null));
-      const send = async body => { try { await api('progress/config', body); done(true); } catch (e) { err(e.message); } };
+      const send = async body => {
+        try {
+          const { config } = await api('progress/config', body);
+          const next = config.main;
+          if (next.type !== cur.main.type || next.var !== cur.main.var || JSON.stringify(next.chain) !== JSON.stringify(cur.main.chain)) {
+            PW.map = PW.sel = PW.placing = PW.order = null;
+            try { localStorage.removeItem(stageKey()); localStorage.removeItem('studio.pwmap.' + stageKey()); } catch { }
+          }
+          done(true);
+        } catch (e) { err(e.message); }
+      };
       if ($('[data-reset]', d)) $('[data-reset]', d).onclick = () => send({ reset: true });
       if ($('[data-restart]', d)) $('[data-restart]', d).onclick = () => { done(null); setTimeout(() => startDialog(st.type === 'chapter' ? 'chapter' : 'day'), 0); };
       if ($('[data-ok]', d)) $('[data-ok]', d).onclick = () => {

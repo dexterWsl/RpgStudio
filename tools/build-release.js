@@ -126,6 +126,8 @@ function getApp(dest) {
     say(f);
   }
   if (!fs.existsSync(path.join(dest, 'LICENSE'))) say('（没有 LICENSE 文件，开源前记得补）');
+  const notes = path.join(ROOT, 'docs', 'releases', version + '.md');
+  if (fs.existsSync(notes)) fs.copyFileSync(notes, path.join(dest, '更新说明.md'));
 
   const vf = path.join(dest, 'app', 'version.json');
   const rtVer = noRuntime ? '' : (runtimeSrc ? targetRuntimeVersion() : 'v' + nodeVersion).replace(/^v/i, '');

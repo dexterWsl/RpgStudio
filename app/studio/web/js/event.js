@@ -350,7 +350,7 @@ function paint(text) {
     else if (/^■/.test(s)) body = `<span class="t-anchor">${esc(s)}</span>`;
     else if (/^[#＃]\s*原样/.test(s)) body = `<span class="t-keep">${esc(s)}</span>`;
     else if (/^[#＃]\s*插件/.test(s)) body = `<span class="t-plugin">${esc(s)}</span>`;
-    else if (/^[#＃]\s*(图|CG|cg|显示图片|清图|清除图片|关闭图片|关图|立绘|退场)/.test(s)) body = `<span class="t-pic">${esc(s)}</span>`;
+	else if (/^[#＃]\s*(图片|图|CG|cg|显示图片|清图|清除图片|关闭图片|关图|立绘|退场)/.test(s)) body = `<span class="t-pic">${esc(s)}</span>`;
     else if (/^[#＃]\s*(飘字|动作|移动|换装|小人|行走图)/.test(s)) body = `<span class="t-act">${esc(s)}</span>`;
     else if (/^[#＃]\s*选项|^[#＃]\d/.test(s)) body = `<span class="t-choice">${esc(s)}</span>`;
     else if (/^[#＃]|^[@＠]\s*音效(?:\s|$)/.test(s)) body = `<span class="t-mark">${esc(s)}</span>`;

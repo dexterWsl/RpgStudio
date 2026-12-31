@@ -34,7 +34,7 @@
 // 单独按上面的规则合并；结构行原样保留，所以带选项、条件的段落也能改台词。
 
 // 能放进编辑框的指令：台词、图片、等待、开关变量物品、传送，还有演出（淡入淡出、音乐音效、色调、震动、气泡）
-const EDITABLE = new Set([101, 401, 231, 235, 230, 121, 122, 126, 201, 221, 222, 223, 225, 241, 242, 245, 246, 250, 213, 117, 211, 322, 214, 123, 354, 204, 224, 236]);
+const EDITABLE = new Set([101, 401, 231, 235, 230, 121, 122, 126, 201, 221, 222, 223, 225, 241, 242, 245, 246, 250, 213, 117, 211, 322, 214, 123, 354, 204, 224, 236, 115]);
 const popup = require('./popup.js');
 const { CHOICE_HEAD: HEAD_RE, CHOICE_BRANCH: CHOICE_RE, CHOICE_CANCEL, CHOICE_END, CHOICE_MARK, stripBar, structuredChoice } = require('./flow-syntax.js');
 // 演出插件（#飘字 #动作）的插件指令，连同后面「谁 = …」那几行续行，也能放进编辑框
@@ -105,6 +105,7 @@ function pictureRules(opts = {}) {
   };
   // 插件指令（#插件 写得出来的）：357 连同后面的 657 续行算一条，跟演出插件一个待遇
   const isPlugin = opts.isPlugin || (() => false);
+  const minigameAt = c => !!require('./minigame-commands.js').commandLine(c);
   const pluginAt = (list, i) => {
     const c = list[i];
     if (!c) return false;
@@ -123,7 +124,7 @@ function pictureRules(opts = {}) {
       while (k >= 0 && list[k].code === 605) k--;
       return list[k]?.code === 302 && list[k].indent === c.indent;
     }
-    return EDITABLE.has(c.code) || (c.code === 108 && !!voiceBefore(list, i + 1)) || gameplayCodes.has(c.code) || immunityAt(list, i) || shopAt(list, i) || stageAt(list, i) || pluginAt(list, i) ||
+    return EDITABLE.has(c.code) || (c.code === 108 && !!voiceBefore(list, i + 1)) || gameplayCodes.has(c.code) || immunityAt(list, i) || shopAt(list, i) || stageAt(list, i) || pluginAt(list, i) || minigameAt(c) ||
       ((isClearAll(c) || layeredCue.read(c)) && list[i + 1]?.code !== 655);
   };
   const picApply = (st, c) => {
@@ -376,8 +377,8 @@ function createMerger(ctx) {
   };
   const OTHER_KIND = { 231: 'pic', 235: 'clear', 355: 'clear', 230: 'wait', 121: 'switch', 122: 'var', 126: 'item', 201: 'transfer',
     221: 'fade', 222: 'fade', 223: 'tint', 225: 'shake', 241: 'bgm', 242: 'bgm', 245: 'bgs', 246: 'bgs', 250: 'se', 213: 'balloon', 117: 'call', 211: 'transparent', 322: 'look', 214: 'erase', 123: 'selfsw', 354: 'title',
-    204: 'camera', 224: 'flash', 236: 'weather' };
-  const STAGING = new Set(['fade', 'tint', 'shake', 'bgm', 'sceneBgm', 'bgs', 'se', 'balloon', 'caption', 'call', 'settlement', 'transparent', 'look', 'outfit', 'erase', 'selfsw', 'title', 'camera', 'flash', 'weather', 'mapLight', 'mapLightRange', 'mapTileLayer', 'float', 'speech', 'act', 'plugin', 'gameplay', 'layeredCue', 'popup', 'popupVar', 'popupName']);
+    204: 'camera', 224: 'flash', 236: 'weather', 115: 'exitEvent' };
+  const STAGING = new Set(['fade', 'tint', 'shake', 'bgm', 'sceneBgm', 'bgs', 'se', 'balloon', 'caption', 'call', 'settlement', 'transparent', 'look', 'outfit', 'erase', 'selfsw', 'title', 'camera', 'flash', 'weather', 'mapLight', 'mapLightRange', 'mapTileLayer', 'float', 'speech', 'act', 'plugin', 'gameplay', 'layeredCue', 'popup', 'popupVar', 'popupName', 'copyVar', 'exitEvent']);
 
   // 一条非台词指令在编辑框里的那一行；确认「这一行再解析回去」能得到同样的核心内容，否则写成 #原样
   function otherLine(c) {
@@ -391,6 +392,7 @@ function createMerger(ctx) {
       case 122: if (p[0] === p[1] && p[3] === 0 && OPS[p[2]]) for (const r of ref('var', p[0])) cands.push('#变量 ' + r + ' ' + OPS[p[2]] + ' ' + p[4]); break;
       case 126: if (p[2] === 0 && Number(p[3]) >= 1) for (const r of ref('item', p[0])) cands.push('#物品 ' + r + ' ' + (p[1] === 0 ? '+' : '-') + p[3]); break;
       case 201: if (p[0] === 0) for (const r of ref('map', p[1])) cands.push('#传送 ' + r + ' ' + p[2] + ' ' + p[3] + (DIR_TEXT[p[4]] ? ' 朝' + DIR_TEXT[p[4]] : '')); break;
+      case 357: { const line = require('./minigame-commands.js').commandLine(c); if (line) cands.push(line); break; }
     }
     for (const line of cands) {
       let it;
@@ -406,9 +408,10 @@ function createMerger(ctx) {
       case 231: return it.type === 'pic' && it.name === p[1];
       case 230: return it.type === 'wait' && Math.max(1, Math.round(it.sec * 60)) === p[0];
       case 121: return it.type === 'switch' && it.id === p[0] && it.on === (p[2] === 0);
-      case 122: return it.type === 'var' && it.id === p[0] && it.op === p[2] && it.value === p[4];
+      case 122: return p[3] === 0 && it.type === 'var' && it.id === p[0] && it.op === p[2] && it.value === p[4];
       case 126: return it.type === 'item' && it.id === p[0] && it.add === (p[1] === 0) && it.count === p[3];
       case 201: return it.type === 'transfer' && !it.who && !it.steps && it.map === p[1] && it.x === p[2] && it.y === p[3] && (it.dir || 0) === (p[4] || 0);
+      case 357: return !!(it && it.type === 'gameplay' && Array.isArray(it.commands) && it.commands.some(cmd => cmd.code === 357 && JSON.stringify(cmd.parameters[3]) === JSON.stringify(p[3])));
     }
     return false;
   }
@@ -481,7 +484,7 @@ function createMerger(ctx) {
         segs.push({ kind: 'say', head, speakerRaw, speaker, lines, raw, text });
         continue;
       }
-      if ((c.code === 122 && c.parameters[3] === 3 && c.parameters[4] === 5) || gameplayCodes.has(c.code) || immunityAt(list, i) || shopAt(list, i) || isMultiPlugin(c) || (ctx.isPluginCmd && ctx.isPluginCmd(c))) {
+      if ((c.code === 122 && c.parameters[3] === 3 && c.parameters[4] === 5) || gameplayCodes.has(c.code) || immunityAt(list, i) || shopAt(list, i) || isMultiPlugin(c) || (ctx.isPluginCmd && ctx.isPluginCmd(c) && !require('./minigame-commands.js').commandLine(c))) {
         // 插件指令 + 续行算一行；再解析回去必须一模一样（续行也算），否则写成 #原样
         const raw = [c];
         let k = i + 1;

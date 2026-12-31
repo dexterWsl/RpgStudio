@@ -1,6 +1,7 @@
 'use strict';
 const { need, int } = require('../lib/util.js');
 const World = require('../core/world-time.js');
+const Effects = require('../core/map-effects.js');
 const { questsOf } = require('../core/quests.js');
 const { rulesOf } = require('../core/variable-rules.js');
 const { ensureRuntimePlugin } = require('../core/runtime-plugin.js');
@@ -18,7 +19,9 @@ module.exports = function (ctx) {
       'world-time'(T, q) {
         const system = project.sys(), world = World.worldOf(system), actor = Number(q('actor')) || 0;
         const blocked = restricted(system);
-        return { active: World.used(system), clock: world.clock, schedules: world.schedules[actor] || [],
+        return { active: World.used(system), clock: world.clock, rules: World.rulesOf(world), hudDetail: world.hudDetail === true,
+          switches: project.rows('switch').filter(r => r.name && !Object.hasOwn(rulesOf(system).groups, r.id)),
+          schedules: world.schedules[actor] || [],
           maps: project.mapList().filter(m => m.hasFile), variables: variables().filter(r => !blocked.has(r.id)), canWrite: !opts.readOnly };
       },
       'world-time/events'(T, q) {
@@ -35,14 +38,18 @@ module.exports = function (ctx) {
         const dayVariable = int(b.dayVariable ?? preview.dayVariable ?? 0), minuteVariable = int(b.minuteVariable ?? preview.minuteVariable ?? 0);
         const weekdayVariable = int(b.weekdayVariable ?? preview.weekdayVariable ?? 0);
         const weekOrigin = int(b.weekOrigin ?? preview.weekOrigin ?? 1, '星期起始不对');
-        need(weekOrigin >= 1 && weekOrigin <= 7, '星期起始要在 1 到 7（1 是月曜日）');
+        need(weekOrigin >= 1 && weekOrigin <= 7, '星期起始要在 1 到 7（1 是周一）');
         const ids = [dayVariable, minuteVariable, weekdayVariable].filter(Boolean);
-        need(new Set(ids).size === ids.length, '天数、分钟和曜日请用不同的变量');
+        need(new Set(ids).size === ids.length, '天数、分钟和星期请用不同的变量');
         T.store.edit(['System.json'], docs => {
           const system = docs['System.json'], world = World.worldOf(system), blocked = restricted(system);
           for (const id of ids) need(project.has('var', id) && !blocked.has(id), '请选择未用于任务或自动累计的有效变量');
+          world.clock = { ...world.clock, start, secondsPerMinute, dayVariable, minuteVariable, weekdayVariable, weekOrigin };
+          if (b.rules) world.rules = World.parseRules(world, b.rules, project, rulesOf(system).groups);
+          if (b.hudDetail != null) world.hudDetail = b.hudDetail === true;
           ensureRuntimePlugin(ctx, World);
-          system[World.KEY] = { ...world, clock: { start, secondsPerMinute, dayVariable, minuteVariable, weekdayVariable, weekOrigin } };
+          if (project.plugin(Effects.PLUGIN)) ensureRuntimePlugin(ctx, Effects);
+          system[World.KEY] = world;
         });
         return {};
       },
@@ -55,16 +62,30 @@ module.exports = function (ctx) {
           const start = int(row.start), end = int(row.end), map = int(row.map), event = int(row.event);
           need(start >= 0 && start < 1440 && end >= 0 && end <= 1440 && start !== end, '请选择有效的开始和结束时间');
           need(project.has('map', map) && event > 0, '请选择地图和事件');
-          const old = previous.find(p => p.map === map && p.event === event && p.start === start && p.end === end);
-          const out = { start, end, map, event };
-          if (Array.isArray(row.waypoints)) out.waypoints = row.waypoints;
-          else if (old?.waypoints) out.waypoints = old.waypoints;
-          if (row.door) out.door = row.door;
-          else if (old?.door) out.door = old.door;
-          if (row.activity) out.activity = String(row.activity);
-          else if (old?.activity) out.activity = old.activity;
-          if (row.speed) out.speed = Number(row.speed);
-          else if (old?.speed) out.speed = old.speed;
+          // 调整时段时保留巡逻、随机漫步、出口等工程字段。换地图不能沿用旧路点。
+          const original = previous[row.originalIndex];
+          const old = original?.map === map && original.event === event ? original :
+            previous.find(p => p.map === map && p.event === event && p.start === start && p.end === end);
+          const out = { ...old, start, end, map, event };
+          if (row.activity != null) out.activity = String(row.activity).trim().slice(0, 200);
+          if (row.roam != null) out.roam = row.roam === true;
+          if (row.speed != null) {
+            const speed = Number(row.speed);
+            need(speed > 0 && speed <= 6, '移动速度应大于 0，不超过 6');
+            out.speed = speed;
+          }
+          if (row.waypoints != null || row.door != null) {
+            const target = project.map(map);
+            const checkPoint = p => need(p && Number.isInteger(p.x) && Number.isInteger(p.y) &&
+              p.x >= 0 && p.x < target.width && p.y >= 0 && p.y < target.height, '日程路点应在地图范围内');
+            if (row.waypoints != null) {
+              need(Array.isArray(row.waypoints) && row.waypoints.length <= 64, '请提交最多 64 个路点');
+              row.waypoints.forEach(checkPoint);
+              out.waypoints = row.waypoints;
+            }
+            if (row.door) { checkPoint(row.door); out.door = row.door; }
+          }
+          if (row.door === null) delete out.door;
           return out;
         }).sort((a, b) => a.start - b.start);
         need(!rows.some((a, i) => rows.slice(i + 1).some(b => overlap(a, b))), '同一人物在同一时间只能有一个地点，请调整重叠的时段');
@@ -80,7 +101,10 @@ module.exports = function (ctx) {
             need(!assigned && !reserved, '「' + event.name + '」已关联到其他人物的日程');
             need(!event.pages?.some(page => page.trigger === 3 || page.trigger === 4), '请选择可互动的 NPC 事件，自动执行或并行事件不能作为日程地点');
           }
-          if (rows.length) ensureRuntimePlugin(ctx, World);
+          if (rows.length) {
+            ensureRuntimePlugin(ctx, World);
+            if (project.plugin(Effects.PLUGIN)) ensureRuntimePlugin(ctx, Effects);
+          }
           for (const row of previous) {
             const event = eventOf(row);
             if (event) event.note = String(event.note || '').replaceAll(marker, '').trimEnd();

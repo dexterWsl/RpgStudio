@@ -101,7 +101,7 @@ function createStudio(opts) {
     const dir = project.dataDir();
     return path.relative(defaultDataDir(project.gameDir()), dir) ? dir : '';
   };
-  const playtest = createPlaytest({ root: () => project.gameRoot(), id: playId, workDataDir, system: project.sys, uploadRoot });
+  const playtest = createPlaytest({ root: () => project.gameRoot(), id: playId, projectKey, workDataDir, system: project.sys, uploadRoot });
 
   // ---------- 各功能模块 ----------
   const ctx = {
@@ -140,17 +140,19 @@ function createStudio(opts) {
     };
     // 工程本地接口：/api/studio/local-api/<动作> 转发给工程自己的 js/rpgstudio/local-api.cjs
     if (route.startsWith('local-api/')) {
+      checkProject(req, true);
       const action = route.slice('local-api/'.length);
       const query = Object.fromEntries(u.searchParams.entries());
       if (req.method === 'GET') {
-        const out = await ctx.localApi(action, { method: 'GET', query, settingsFile: val(opts.settingsFile) });
+        const out = await ctx.localApi(action, { method: 'GET', query });
         json(res, out.status, out.body);
         return true;
       }
       if (req.method === 'POST') {
         if (opts.readOnly) throw new UserError('现在是只读模式');
         const body = await readBody(req);
-        const out = await ctx.localApi(action, { method: 'POST', query, body, settingsFile: val(opts.settingsFile) });
+        checkProject(req, true);
+        const out = await ctx.localApi(action, { method: 'POST', query, body });
         json(res, out.status, out.body);
         return true;
       }

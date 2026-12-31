@@ -15,15 +15,32 @@ async function viewPlugins(main, tab, id) {
   main.innerHTML = '<div class="loading">正在读取插件…</div>';
   if (tab === 'market' && id === portraitPluginId) return viewAnimatedPortrait(main);
   if (tab === 'market' && id === 'RpgStudio_CustomMenu') return viewCustomMenu(main);
+  if (tab === 'market' && id === 'RpgStudio_CardDuel') return viewCardDuel(main);
+  if (tab === 'market' && id === 'RpgStudio_Minigame_Blackjack') return viewMinigame(main);
+  if (tab === 'market' && id === 'RpgStudio_Minigame_Duel') return viewMinigameDuel(main);
   if (tab === 'game' && id) return viewPluginDetails(main, id);
   const r = await api('plugins');
   if (route().name !== 'plugins' || route().a !== tab || route().b !== id) return;
   if (tab === 'market') {
     main.innerHTML = pluginPage('market', `<div class="plugin-market-grid">${r.market.map(card => `<article class="card plugin-card">
       <h2>${esc(card.name)}</h2><p class="dim">${esc(card.description)}</p>
-      <div class="edit-section"><span class="dim">${card.enabled ? '已启用' : card.managed ? '未启用' : '随相关功能启用'}</span><span class="sp"></span>
+      <div class="edit-section"><span class="${card.issue ? 'warn' : 'dim'}">${card.issue || (card.temporary ? '试玩加载' : card.enabled ? '已启用' : card.managed ? '未启用' : '随相关功能启用')}</span><span class="sp"></span>
+      ${card.issue && r.canRepair ? `<button class="small" data-repair="${esc(card.id)}">${card.issue === '版本有差异' ? '更新' : '修复'}</button>` : ''}
+      ${card.id === 'RpgStudio_WorldTime' ? '<button class="small" data-clock>设置时间</button>' : ''}
       ${card.href ? `<a class="tag${card.managed ? ' acc' : ''}" href="${card.href}">${card.managed ? '配置插件' : '打开功能'}</a>` : ''}</div>
     </article>`).join('')}</div>`);
+    const clock = $('[data-clock]', main);
+    if (clock) clock.onclick = () => worldClockDialog().catch(e => toast(e.message, true));
+    for (const button of $$('[data-repair]', main)) button.onclick = async () => {
+      const card = r.market.find(c => c.id === button.dataset.repair);
+      if (!await confirmDialog('同步「' + card.name + '」', '将备份并替换当前工程的 ' + card.id + '.js，启用工具内置版本。自行修改过的脚本请先确认差异。', '备份并同步')) return;
+      button.disabled = true;
+      try {
+        await api('plugin/repair', { id: card.id });
+        toast('插件已同步，请重新打开试玩');
+        if (route().name === 'plugins' && route().a === 'market' && !route().b) await viewPlugins(main, tab, id);
+      } catch (e) { button.disabled = false; toast(e.message, true); }
+    };
     return;
   }
   const enabled = r.rows.filter(row => row.status === 'on').length;

@@ -194,7 +194,7 @@ async function test() {
     assert.equal(exportedTiles.flags[2], 0x8f);
     assert.deepEqual(exportedTiles.rpgStudioTileRules[2816], { blockLight: true });
 
-    // 验证室外→室内日夜机制（role: indoor/emergency、宵禁断电、#光源 室内 开/关 双向写法）
+    // 验证室外→室内日夜机制（role: indoor/emergency、定时断电、#光源 室内 开/关 双向写法）
     const roomLights = [
       Effects.normalizeLight({ target: 'tile', x: 1, y: 1, mode: 'window', radius: 4, direction: 6, brightness: 90, enabled: true, layer: 0, interact: false }),
       Effects.normalizeLight({ target: 'tile', x: 1, y: 0, mode: 'circle', radius: 5, direction: 2, brightness: 92, enabled: false, layer: 0, interact: false, role: 'indoor', color: '#ffe4ad' }),
@@ -204,10 +204,17 @@ async function test() {
     assert.equal(roomLights[2].role, 'emergency');
     assert.equal(Effects.computeLightingStatus('indoor', roomLights, 720, 1, 1).source, 'outdoor');
     assert.equal(Effects.computeLightingStatus('indoor', roomLights, 1185, 1, 1).source, 'moonlight');
-    assert.equal(Effects.computeLightingStatus('indoor', roomLights, 1350, 1, 1).source, 'flashlight');
+    assert.equal(Effects.computeLightingStatus('indoor', roomLights, 1350, 1, 1).source, 'moonlight');
     const roomOnLights = roomLights.map(l => l.role === 'indoor' ? { ...l, enabled: true } : l);
     assert.equal(Effects.computeLightingStatus('indoor', roomOnLights, 1185, 1, 1).source, 'indoor');
-    assert.equal(Effects.computeLightingStatus('indoor', roomOnLights, 1350, 1, 1).source, 'flashlight');
+    assert.equal(Effects.computeLightingStatus('indoor', roomOnLights, 1350, 1, 1).source, 'indoor');
+    const power = { blackout: true, from: 1351, to: 320 };
+    assert.equal(Effects.computeLightingStatus('indoor', roomOnLights, 1350, 1, 1, power).source, 'indoor');
+    assert.equal(Effects.computeLightingStatus('indoor', roomOnLights, 1351, 1, 1, power).source, 'flashlight');
+    assert.equal(Effects.resolveRoomLightsOn(1, roomOnLights, 319, 2, power), false);
+    assert.equal(Effects.resolveRoomLightsOn(1, roomOnLights, 320, 2, power), true);
+    assert.equal(Effects.lightPhaseOf(1201, { night: 1202 }), 'dusk');
+    assert.equal(Effects.lightPhaseOf(1202, { night: 1202 }), 'night');
     const { createScript } = require('../core/script.js');
     const scriptApi = createScript(studio.project);
     const roomItems = scriptApi.parseScript('#光源 室内 开\n#光源 室内 关', { mapId: 1 });
@@ -215,7 +222,7 @@ async function test() {
     const roomOut = roomCmds.filter(c => c.code === 357).map(c => scriptApi.stagingLine(c)).join('\n');
     assert.equal(roomOut, '#光源 室内 开\n#光源 室内 关');
 
-    console.log('地图通行、光源、室内日夜与宵禁切换、批量图块规则与挡光、天气、地图缩放和复制、插件导出均通过');
+    console.log('地图通行、光源、室内日夜与定时切换、批量图块规则与挡光、天气、地图缩放和复制、插件导出均通过');
   } finally {
     server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));

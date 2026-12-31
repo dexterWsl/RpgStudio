@@ -14,7 +14,7 @@
 //
 //   ensure(root)：游戏里没有这个插件就装上（写文件、在 js/plugins.js 里登记）；版本旧了就换新的
 //   wants(list)：这一串指令要不要这个插件（用了它的插件指令，或者选项里有条件）
-const fs = require('fs');
+const { installRuntimePlugin } = require('./runtime-plugin.js');
 const path = require('path');
 const { MARK } = require('./scenes.js');
 const marks = require('./marks.js');
@@ -1149,37 +1149,10 @@ const usesStage = list => (list || []).some(isStageCmd);
 const wants = list => usesStage(list) || hasChoiceCond(list) || !!marks.get(list) || (list || []).some((c, i) => c?.code === 101 && voiceBefore(list, i));
 
 // 装上 / 更新插件；返回做了什么（'' = 本来就装好了）
-function ensure(root) {
-  const js = path.join(root, 'js');
-  const listFile = path.join(js, 'plugins.js');
-  if (!fs.existsSync(listFile)) return '';
-  let did = '';
-  const file = path.join(js, 'plugins', PLUGIN + '.js');
-  let old = '';
-  try { old = fs.readFileSync(file, 'utf8'); } catch { }
-  const src = pluginSource();
-  if (old !== src) {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    const tmp = file + '.tmp-' + process.pid;
-    fs.writeFileSync(tmp, src, 'utf8');
-    fs.renameSync(tmp, file);
-    did = old ? 'updated' : 'installed';
-  }
-  const list = fs.readFileSync(listFile, 'utf8');
-  if (!new RegExp('["\']name["\']\\s*:\\s*["\']' + PLUGIN + '["\']').test(list)) {
-    // $plugins = [ ... ]; 在最后一项后面加上（插件列表是 JS，不是 JSON：只动结尾的那个「]」）
-    const at = list.lastIndexOf(']');
-    if (at < 0) return did;
-    const before = list.slice(0, at).replace(/\s*$/, '');
-    const entry = JSON.stringify(ENTRY);
-    const sep = /\[\s*$/.test(before) ? '\n' : ',\n';
-    const next = before + sep + entry + '\n' + list.slice(at);
-    const tmp = listFile + '.tmp-' + process.pid;
-    fs.writeFileSync(tmp, next, 'utf8');
-    fs.renameSync(tmp, listFile);
-    did = did || 'registered';
-  }
-  return did;
+function ensure(root, backupsDir) {
+  return installRuntimePlugin(root, backupsDir || path.join(root, 'backups', 'studio'), {
+    entry: ENTRY, source: pluginSource, backupPrefix: PLUGIN,
+  }) || '';
 }
 
 module.exports = { PLUGIN, VERSION, ENTRY, PLUGIN_FILE, KEY, used, COMMANDS, STEP_CODES, BALLOON_STEPS, DIRS, DIR_TEXT, validStep, isStageCmd, parseCmd, commands, usesStage, hasChoiceCond, wants, ensure, pluginSource };

@@ -16,6 +16,11 @@ function rulesOf(system) {
   return { passive: config?.passive || {}, groups: config?.groups || {} };
 }
 
+function used(system) {
+  const { passive, groups } = rulesOf(system);
+  return !!(Object.keys(passive).length || Object.keys(groups).length);
+}
+
 function parsePassive(data) {
   if (data === undefined || data === null) return data;
   need(data && ['steps', 'time'].includes(data.type), '请选择移动或游戏时间累计');
@@ -43,4 +48,4 @@ function changeRule(ctx, system, kind, id, rule) {
   }
 }
 
-module.exports = { PLUGIN_FILE, SOURCE, ENTRY, OPERATORS, rulesOf, parsePassive, describePassive, changeRule };
+module.exports = { PLUGIN_FILE, SOURCE, ENTRY, OPERATORS, used, rulesOf, parsePassive, describePassive, changeRule };

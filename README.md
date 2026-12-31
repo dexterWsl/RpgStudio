@@ -1,5 +1,9 @@
 # rpgStudio
 
+**[下载最新发行版](https://github.com/dexterWsl/RpgStudio/releases/latest)** · [2026.12.31 更新说明](https://github.com/dexterWsl/RpgStudio/releases/tag/v2026.12.31)
+
+本版新增小游戏方案编辑、暗牌对决和离线网页导出，扩展 NPC 日程、昼夜光照与剧情进度管理。Windows 用户下载 `win-x64.zip`，解压后双击「启动.cmd」。压缩包内的「更新说明.md」提供新手教学入口和升级指引。
+
 RPG Maker **MZ / MV** 的剧情编辑器。用来看懂一个游戏的剧情结构、改台词、加事件，不需要任何第三方依赖。
 
 主流程是 **导入 RPG Maker 工程 → 识别原有数据与演出 → 转成工具写法 → 用同一套写法编辑、试玩和导出**。
@@ -94,7 +98,7 @@ git tag v2026.11.04
 git push origin v2026.11.04
 ```
 
-Actions 会跑语法检查、打两个包、生成 `.sha256`，然后建一个 Release 把文件挂上去（附安装说明）。
+在 `docs/releases/<版本号>.md` 编写本版更新说明。Actions 会跑语法检查、打两个包、生成 `.sha256`，并将同一份说明放在发布页和压缩包根目录。
 
 也可以在仓库页面手动触发：Actions → 发布 → Run workflow。
 

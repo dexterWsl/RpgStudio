@@ -11,4 +11,4 @@ function ensure(root, backupsDir) {
   installRuntimePlugin(root, backupsDir || path.join(root, 'backups', 'studio'), { entry: ENTRY, source: SOURCE, backupPrefix: 'map-effects' });
 }
 
-module.exports = { ...require('../web/map-effects.js'), PLUGIN, PLUGIN_FILE, SOURCE, ensure };
+module.exports = { ...require('../web/map-effects.js'), PLUGIN, ENTRY, PLUGIN_FILE, SOURCE, ensure };

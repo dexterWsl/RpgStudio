@@ -34,7 +34,25 @@ async function viewGames(main, selected) {
   const data=await api('games');
   if(route().name!=='games')return;
   const games=data.games.filter(g=>!g.local);
-  main.innerHTML=`<div class="page"><div class="titlebar"><h1>游戏</h1><span class="sp"></span>${data.canWrite?'<button class="primary" data-new>新建游戏</button>':''}</div><div class="card rows">${games.map(g=>`<button class="rowlink" data-edit="${g.id}">${esc(g.name)}<span class="r">${esc(g.kind)} · ${esc(data.maps.find(m=>m.id===g.mapId)?.name||'旧版棋盘')}</span></button>`).join('')||'<div class="empty">还没有保存地图玩法</div>'}</div></div>`;
+  const pluginDefs = [
+    ['RpgStudio_Minigame_Blackjack', '小游戏 · 21点', '#小游戏 21点', '双方技能、共享效果、弱点击破、专属立绘与条件台词'],
+    ['RpgStudio_Minigame_Duel', '小游戏 · 打牌', '#小游戏 打牌', '牌组、三幕立绘、弱点坐标；击破弱点换幕'],
+  ];
+  // 当前工程的状态和方案数直接标在入口上，避免切错工程时以为方案丢了。
+  const pluginInfo = await Promise.all([
+    api('plugin/minigame-blackjack').catch(() => null),
+    api('plugin/minigame-duel').catch(() => null),
+  ]);
+  const pluginLinks = pluginDefs.map(([id, name, syntax, desc], i) => {
+    const info = pluginInfo[i], count = info && Array.isArray(info.schemes) ? info.schemes.length : 0;
+    const state = !info ? '读取失败' : `${count} 套方案 · ${count ? (info.enabled ? '已启用' : '未启用') : '当前工程未配置'}`;
+    return `<a class="rowlink" href="#/plugins/market/${id}"><span>${name}<span class="dim">　${esc(syntax + ' ' + (info?.schemes?.[0]?.name || '方案名'))}</span></span><span class="r">${state} · 打开方案编辑页 →</span><span class="sub">${desc}</span></a>`;
+  }).join('');
+  main.innerHTML=`<div class="page"><div class="titlebar"><h1>小游戏</h1><span class="dim">这里分两类：插件小游戏（#小游戏 写法）与地图玩法（#游戏 写法）。</span></div>
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:4px 0 7px"><b>插件小游戏（方案编辑页）</b><span class="dim">先在上方切换工程；进入对应玩法页新建/配置方案，保存后事件里写 #小游戏 …</span><span style="flex:1"></span><a class="tag" href="#/plugins/market">插件市场</a></div>
+    <div class="card rows">${pluginLinks}</div>
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:16px 0 7px"><b>地图玩法</b><span class="dim">#游戏 写法：地图里的一笔画、推箱子、探索、追逐</span><span style="flex:1"></span>${data.canWrite?'<button class="primary" data-new>新建地图玩法</button>':''}</div>
+    <div class="card rows">${games.map(g=>`<button class="rowlink" data-edit="${g.id}">${esc(g.name)}<span class="r">${esc(g.kind)} · ${esc(data.maps.find(m=>m.id===g.mapId)?.name||'旧版棋盘')}</span></button>`).join('')||'<div class="empty">还没有保存地图玩法</div>'}</div></div>`;
   async function edit(g={}) {
     try { if(await mapGameEditor(data,g)) await viewGames(main); } catch(e){toast(e.message,true);}
   }

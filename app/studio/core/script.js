@@ -212,16 +212,24 @@ function createScript(project, opts = {}) {
     if (mapCondition) return mapCondition;
     const questCondition = gameplay.condition(t);
     if (questCondition) return questCondition;
+    const miniCondition = require('./minigame-commands.js').condition(t, P);
+    if (miniCondition) return miniCondition;
     for (const [word, sym] of COND_WORDS) {
       const at = t.lastIndexOf(word);
       if (at <= 0) continue;
       const name = t.slice(0, at).replace(/^变量\s*/, '').trim();
       const val = t.slice(at + word.length).trim();
-      if (!name || !/^-?\d+$/.test(val)) continue;
+      const rhs = /^变量\s*(.+)$/.exec(val);
+      if (!name || (!rhs && !/^-?\d+$/.test(val))) continue;
       const id = resolveRef(name, 'var');
       if (!id || (strict && !allowMissingTargets && !exists('var', id))) {
         const near = nearName('var', name);
         throw new Error('找不到这个变量：' + name + (near ? '（是不是「' + near + '」？）' : '') + '　例：#如果 变量 ' + (near || 'DayCount') + ' >= 3');
+      }
+      if (rhs) {
+        const other = resolveRef(rhs[1], 'var');
+        if (!other || (!allowMissingTargets && !exists('var', other))) throw new Error('找不到右侧变量：' + rhs[1]);
+        return [1, id, 1, other, COND_OP[sym]];
       }
       if (strict && !Number.isSafeInteger(Number(val))) throw new Error('比较值超出安全整数范围');
       return [1, id, 0, Number(val), COND_OP[sym]];
@@ -245,7 +253,7 @@ function createScript(project, opts = {}) {
   // 条件 → 脚本（多个条件用 并且 / 或者 连起来时，存成一条「脚本」条件）
   const condJS = p => p[0] === 12 ? '(' + p[1] + ')' : p[0] === 3 ? '($gameTimer.isWorking() && $gameTimer.seconds() ' + (p[2] ? '<=' : '>=') + ' ' + p[1] + ')' : p[0] === 0
     ? (p[2] ? `$gameSwitches.value(${p[1]}) === false` : `$gameSwitches.value(${p[1]})`)
-    : `$gameVariables.value(${p[1]}) ${['==', '>=', '<=', '>', '<', '!='][p[4]] || '=='} ${p[3]}`;
+    : `$gameVariables.value(${p[1]}) ${['==', '>=', '<=', '>', '<', '!='][p[4]] || '=='} ${p[2] === 1 ? '$gameVariables.value(' + p[3] + ')' : p[3]}`;
   // #如果 / #条件 后面那段：先拆 并且 / 或者，再一个个认
   function condGroups(text, options = {}) {
     const { strict } = options;
@@ -318,7 +326,7 @@ function createScript(project, opts = {}) {
     throw new Error(`找不到叫「${q}」的地图图层（可写 1～4，或先在地图右侧「图层」面板点「改名」备注）`);
   }
 
-  function parseScript(text, { settlement = false, allowMissingTargets = false, mapId = 0, trackLines = false } = {}) {
+  function parseScript(text, { settlement = false, allowMissingTargets = false, mapId = 0, trackLines = false, parseExtension } = {}) {
     const items = [];
     const addMore = (list, line) => {
       const m = /^[＋+](.*)$/.exec(line), last = list[list.length - 1];
@@ -338,10 +346,15 @@ function createScript(project, opts = {}) {
       return frame.branch;
     };
     const parseOne = line => {
+      const extension = parseExtension?.(line);
+      if (extension) return extension;
       if (BGM_LINE.test(line)) return parseBgm(line);
       if (popup.HEAD.test(line)) return popup.parsePopup(line);
       const inputVar = /^[#＃]\s*变量\s*(.+?)\s*[=＝]\s*[@＠](.+)$/.exec(line);
       if (inputVar) return { type: 'popupVar', id: resolveRef(inputVar[1], 'var'), key: inputVar[2].trim() };
+      const copy = /^[#＃]\s*变量\s*(.+?)\s*[=＝]\s*变量\s*(.+)$/.exec(line);
+      if (copy) return { type: 'copyVar', id: resolveRef(copy[1], 'var'), source: resolveRef(copy[2], 'var') };
+      if (/^[#＃]\s*退出事件$/.test(line)) return { type: 'exitEvent' };
       const rename = /^[#＃]\s*改名\s+(.+?)\s*[=＝]\s*[@＠](.+)$/.exec(line);
       if (rename) return { type: 'popupName', actor: isProtagonist(rename[1]) ? 0 : resolveRef(rename[1], 'actor'), who: rename[1], key: rename[2].trim() };
       const light = /^[#＃]\s*光源\s+(?:(主角)|(室内)|(\d+)\s+(\d+))\s+(开|关)$/.exec(line);
@@ -364,7 +377,11 @@ function createScript(project, opts = {}) {
       }
       const basic = gameplay.parse(line, { allowMissingTargets });
       if (basic) return basic;
-      const pic = /^[#＃]\s*(?:图|CG|cg|显示图片)[\s:：]+(.+)$/.exec(line);
+      if (!settlement) {
+        const miniStart = require('./minigame-commands.js').parseStart(line, P);
+        if (miniStart) return miniStart;
+      }
+      const pic = /^[#＃]\s*(?:图片|图|CG|cg|显示图片)[\s:：]+(.+)$/.exec(line);
       if (pic) return { type: 'pic', name: pic[1].trim() };
       const cl = /^[#＃]\s*(?:清除图片|关闭图片|清图|关图|不要图)\s*[:：]?\s*(.*)$/.exec(line);
       if (cl) {
@@ -503,6 +520,7 @@ function createScript(project, opts = {}) {
           },
           conditions: text => {
             const groups = condGroups(text, { strict: true });
+            if (groups.flat().some(p => p[0] === 1 && p[2] === 1)) throw Error('商品条件右侧请填写整数');
             if (groups.flat().some(p => ![0, 1].includes(p[0]))) throw Error('商品条件支持开关、变量、任务或游戏结果');
             return groups;
           },
@@ -783,6 +801,10 @@ function createScript(project, opts = {}) {
       }
       case 'transparent': return [{ code: 211, indent: 0, parameters: [it.on ? 0 : 1] }];
       case 'erase': return [{ code: 214, indent: 0, parameters: [] }];
+      case 'exitEvent': return [{ code: 115, indent: 0, parameters: [] }];
+      case 'copyVar':
+        if (!exists('var', it.id) || !exists('var', it.source)) throw new Error('请在等号两侧填写已存在的变量');
+        return [{ code: 122, indent: 0, parameters: [it.id, it.id, 0, 1, it.source] }];
       case 'battle': {
         if (!it.id || !P.has('troop', it.id)) throw new Error('找不到这个敌群：' + (it.ref || it.id || ''));
         return [{ code: 301, indent: 0, parameters: [0, it.id, true, true] }];
@@ -902,6 +924,7 @@ function createScript(project, opts = {}) {
     const plain = a => a && a.name && Number(a.pan || 0) === 0 && Number(a.pitch == null ? 100 : a.pitch) === 100;
     switch (c.code) {
       case 122: {
+        if (p[0] === p[1] && p[2] === 0 && p[3] === 1) return '#变量 ' + refText('var', p[0]) + ' = 变量 ' + refText('var', p[4]);
         const key = popup.variableInput(c);
         return key && exists('var', p[0]) ? '#变量 ' + refText('var', p[0]) + '=@' + key : '';
       }
@@ -922,6 +945,7 @@ function createScript(project, opts = {}) {
       }
       case 211: return '#透明 ' + (p[0] === 0 ? '开' : '关');
       case 214: return '#消失';
+      case 115: return '#退出事件';
       case 301: return p[0] === 0 && p[2] && p[3] && P.has('troop', p[1]) ? '#战斗 ' + refText('troop', p[1]) : '';
       case 354: return '#回到标题';
       case 204: return DIR_TEXT[p[0]] && p[3] ? '#镜头 ' + DIR_TEXT[p[0]] + ' ' + p[1] + (Number(p[2]) === 3 ? '' : ' ' + p[2]) : '';
@@ -945,7 +969,10 @@ function createScript(project, opts = {}) {
       }
       // 插件指令：演出插件（#飘字 #移动）优先，其它插件看参数表能不能把这一条写回来
       case 356:
-      case 357: return stageLine(c) || (pa ? pa.lineOf(c) : '');
+      case 357: {
+        const miniLine = require('./minigame-commands.js').commandLine(c);
+        return miniLine || stageLine(c) || (pa ? pa.lineOf(c) : '');
+      }
       case 123: return ['A', 'B', 'C', 'D'].includes(p[0]) ? '#独立开关 ' + p[0] + ' ' + (p[1] === 0 ? '开' : '关') : '';
       case 322: { const a = (P.read('Actors.json') || [])[p[0]] || {}; return a.name && p[3] === (a.faceName || '') && p[4] === (a.faceIndex || 0) && p[5] === (a.battlerName || '') ? '#行走图 ' + refText('actor', p[0]) + ' ' + p[1] + (p[2] ? ' ' + p[2] : '') : ''; }
       case 231: {

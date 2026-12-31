@@ -8,10 +8,8 @@
 //   存档在浏览器里（IndexedDB），跟游戏文件夹里的 save/ 不是一份。
 const fs = require('fs');
 const path = require('path');
-const mapEffects = require('./map-effects.js');
-const variableRules = require('./variable-rules.js');
+const { library, sourceOf } = require('./plugin-market.js');
 const layered = require('./layered-portrait.js');
-const overlayPlugins = [require('./games.js'), require('./quests.js'), require('./world-time.js'), require('./map-enemies.js'), require('./shop.js'), require('./directions.js'), require('./sprite-frames.js'), require('./stage.js'), layered, require('./animated-portrait.js'), require('./page-conditions.js'), require('./custom-menu.js')];
 
 const PLUGIN = 'RpgStudio_Playtest';
 const MIME = {
@@ -63,6 +61,28 @@ const pluginSource = () => `//==================================================
 })();
 `;
 
+// 只在试玩页面给同源工程接口带上打开时的身份。旧页不重新查询当前工程。
+function localApiBridge(projectKey) {
+  const send = window.fetch.bind(window);
+  window.fetch = (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input, location.href);
+    if (url.origin !== location.origin || !url.pathname.startsWith('/api/studio/local-api/')) return send(input, init);
+    const headers = new Headers(init?.headers ?? input.headers);
+    headers.set('x-studio-project', projectKey);
+    return send(input, { ...init, headers }).then(response => {
+      if (response.status === 409) response.clone().json().then(body => {
+        if (!body.projectChanged || document.getElementById('rs-project-changed')) return;
+        const hint = document.createElement('div');
+        hint.id = 'rs-project-changed';
+        hint.textContent = '工程已经切换，请回编辑器重新点「试玩」。';
+        hint.style.cssText = 'position:fixed;inset:0 0 auto;background:#612b30;color:white;text-align:center;padding:12px;z-index:999999';
+        document.body.appendChild(hint);
+      }).catch(() => {});
+      return response;
+    });
+  };
+}
+
 function createPlaytest(o) {
   // o.root() = 游戏根目录（部署过的 MV 是 www/）；o.id() = 当前工程编号
   function serve(req, res, u) {
@@ -78,10 +98,8 @@ function createPlaytest(o) {
     const root = path.resolve(o.root());
     if (rel === 'js/plugins/' + PLUGIN + '.js') return send(200, MIME['.js'], pluginSource());
     const workDataDir = o.workDataDir && o.workDataDir();
-    if (workDataDir && rel === mapEffects.PLUGIN_FILE) return send(200, MIME['.js'], fs.readFileSync(mapEffects.SOURCE, 'utf8'));
-    if (workDataDir && rel === variableRules.PLUGIN_FILE) return send(200, MIME['.js'], fs.readFileSync(variableRules.SOURCE, 'utf8'));
-    const overlay = workDataDir && overlayPlugins.find(plugin => plugin.PLUGIN_FILE === rel);
-    if (overlay) return send(200, MIME['.js'], overlay.pluginSource ? overlay.pluginSource() : fs.readFileSync(overlay.SOURCE, 'utf8'));
+    const overlay = workDataDir && library.find(item => item.plugin.PLUGIN_FILE === rel);
+    if (overlay) return send(200, MIME['.js'], sourceOf(overlay.plugin));
     const workFile = workDataDir && /^data\/([\w]+\.json)$/.exec(rel);
     const parts = o.uploadRoot && o.uploadRoot();
     const partPath = rel.split('/');
@@ -89,7 +107,7 @@ function createPlaytest(o) {
       path.extname(partPath[2]) === '.png' && layered.PART_ID.test(path.basename(partPath[2], '.png')) && fs.existsSync(path.join(parts, rel.slice(4)));
     const base = path.resolve(workFile ? workDataDir : uploaded ? parts : root);
     const file = path.resolve(base, workFile ? workFile[1] : uploaded ? rel.slice(4) : rel);
-    if (!file.startsWith(base + path.sep) || /(^|[\\/])(save|backups?|\.git)([\\/]|$)/i.test(path.relative(base, file))) return send(404, 'text/plain; charset=utf-8', '没有这个文件');
+    if (!file.startsWith(base + path.sep) || /\.cjs$/i.test(file) || /(^|[\\/])(save|backups?|\.git)([\\/]|$)/i.test(path.relative(base, file))) return send(404, 'text/plain; charset=utf-8', '没有这个文件');
     let st;
     try { st = fs.statSync(file); } catch { return send(404, 'text/plain; charset=utf-8', '没有这个文件：' + rel); }
     if (!st.isFile()) return send(404, 'text/plain; charset=utf-8', '没有这个文件');
@@ -97,15 +115,18 @@ function createPlaytest(o) {
     if (rel === 'js/plugins.js') {
       // 游戏自己的插件列表后面加上试玩插件（只在发出去的这一份里加，文件不动）
       let src = fs.readFileSync(file, 'utf8');
-      if (workDataDir) src += `\nif (!$plugins.some(p => p && p.name === "${mapEffects.PLUGIN}" && p.status)) $plugins.push({ name: "${mapEffects.PLUGIN}", status: true, description: "rpgStudio 地图效果", parameters: {} });\n`;
+      if (o.projectKey && fs.existsSync(path.join(root, 'js/rpgstudio/local-api.cjs'))) {
+        src += `\n;(${localApiBridge})(${JSON.stringify(o.projectKey())});\n`;
+      }
       if (workDataDir && o.system) {
         const system = o.system();
-        const rules = variableRules.rulesOf(system);
-        if (Object.keys(rules.passive).length || Object.keys(rules.groups).length) {
-          src += `\nif (!$plugins.some(p => p && p.name === "${variableRules.ENTRY.name}" && p.status)) $plugins.push(${JSON.stringify(variableRules.ENTRY)});\n`;
-        }
-        for (const plugin of overlayPlugins.filter(p => p.used(system))) {
-          src += `\n$plugins = $plugins.filter(p => !p || p.name !== ${JSON.stringify(plugin.ENTRY.name)}); $plugins.push(${JSON.stringify(plugin.ENTRY)});\n`;
+        for (const item of library) {
+          const { plugin, managed } = item;
+          const enabled = item.overlay(system);
+          if (!enabled && !(managed && system[plugin.KEY])) continue;
+          // 保留工程已有顺序和参数，只在内存中同步开关。
+          const entry = JSON.stringify({ ...plugin.ENTRY, status: enabled });
+          src += '\n;{const e=' + entry + ';const old=$plugins.find(p=>p&&p.name===e.name);if(old)old.status=e.status;else if(e.status)$plugins.push(e); }\n';
         }
       }
       return send(200, type, src + `\n$plugins.push({ name: "${PLUGIN}", status: true, description: "rpgStudio 试玩", parameters: {} });\n`);
